@@ -132,6 +132,35 @@ type USGSAlertWithLocation = USGSVolcanoAlert & {
   longitude: number | null
 }
 
+type WeatherCurrent = {
+  time: string
+  temperature_2m: number
+  relative_humidity_2m: number
+  apparent_temperature: number
+  precipitation: number
+  rain: number
+  showers: number
+  snowfall: number
+  weather_code: number
+  wind_speed_10m: number
+  wind_direction_10m: number
+}
+
+type WeatherPoint = {
+  id: string
+  name: string
+  latitude: number
+  longitude: number
+  current: WeatherCurrent
+  isSelected: boolean
+}
+
+type OpenMeteoRecord = {
+  current?: Partial<WeatherCurrent>
+  latitude?: number
+  longitude?: number
+}
+
 const EARTHQUAKE_FEED =
   'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson'
 const VOLCANO_FEED = '/world-in-view/data/volcanoes.geojson'
@@ -139,11 +168,24 @@ const ACTIVITY_FEED = '/world-in-view/data/volcanic_activity.xml'
 const USGS_VOLCANO_ALERT_FEED =
   '/world-in-view/data/current_volcano_alerts.json'
 
+const WEATHER_FEED = 'https://api.open-meteo.com/v1/forecast'
+
 const REFRESH_INTERVAL = 60000
 const VOLCANO_REFRESH_INTERVAL = 86400000
 const ACTIVITY_REFRESH_INTERVAL = 21600000
 const USGS_ALERT_REFRESH_INTERVAL = 300000
+const WEATHER_REFRESH_INTERVAL = 600000
 const ALERT_MAGNITUDE = 5
+
+// Six latitude bands and twelve longitude bands: 72 global sample locations.
+const WEATHER_GRID = [
+  -75, -45, -15, 15, 45, 75,
+].flatMap((latitude) =>
+  Array.from({ length: 12 }, (_, index) => ({
+    latitude,
+    longitude: -165 + index * 30,
+  })),
+)
 
 const continents: LocationResult[] = [
   { id: 'asia', name: 'Asia', type: 'Continent', lat: 34, lon: 100, details: 'Asia' },
@@ -188,6 +230,49 @@ function getMagnitudeColor(magnitude: number | null) {
 function getMagnitudeSize(magnitude: number | null) {
   if (magnitude === null) return 7
   return Math.max(7, Math.min(24, 7 + magnitude * 2.5))
+}
+
+function getWeatherDescription(code: number): string {
+  const descriptions: Record<number, string> = {
+    0: 'Clear sky',
+    1: 'Mainly clear',
+    2: 'Partly cloudy',
+    3: 'Overcast',
+    45: 'Fog',
+    48: 'Depositing rime fog',
+    51: 'Light drizzle',
+    53: 'Moderate drizzle',
+    55: 'Dense drizzle',
+    56: 'Light freezing drizzle',
+    57: 'Dense freezing drizzle',
+    61: 'Slight rain',
+    63: 'Moderate rain',
+    65: 'Heavy rain',
+    66: 'Light freezing rain',
+    67: 'Heavy freezing rain',
+    71: 'Slight snowfall',
+    73: 'Moderate snowfall',
+    75: 'Heavy snowfall',
+    77: 'Snow grains',
+    80: 'Slight rain showers',
+    81: 'Moderate rain showers',
+    82: 'Violent rain showers',
+    85: 'Slight snow showers',
+    86: 'Heavy snow showers',
+    95: 'Thunderstorm',
+    96: 'Thunderstorm with slight hail',
+    99: 'Thunderstorm with heavy hail',
+  }
+  return descriptions[code] || 'Weather condition unavailable'
+}
+
+function getWeatherColor(temperature: number) {
+  if (temperature <= 0) return Color.fromCssColorString('#67e8f9')
+  if (temperature <= 10) return Color.fromCssColorString('#60a5fa')
+  if (temperature <= 20) return Color.fromCssColorString('#4ade80')
+  if (temperature <= 30) return Color.fromCssColorString('#facc15')
+  if (temperature <= 38) return Color.fromCssColorString('#fb923c')
+  return Color.fromCssColorString('#ef4444')
 }
 
 function readVolcanoProperty(
@@ -342,8 +427,15 @@ function App() {
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<LocationResult[]>([])
   const [selected, setSelected] = useState('')
+  const [selectedLocation, setSelectedLocation] = useState<LocationResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
+
+  const [weatherPoints, setWeatherPoints] = useState<WeatherPoint[]>([])
+  const [weatherLoading, setWeatherLoading] = useState(true)
+  const [weatherError, setWeatherError] = useState('')
+  const [weatherFetchedAt, setWeatherFetchedAt] = useState<number | null>(null)
+  const [showWeather, setShowWeather] = useState(true)
 
   const [earthquakes, setEarthquakes] = useState<Earthquake[]>([])
   const [earthquakeLoading, setEarthquakeLoading] = useState(true)
@@ -390,6 +482,148 @@ function App() {
     }),
     [],
   )
+
+  // Worldwide weather monitoring using Open-Meteo.
+  useEffect(() => {
+    let active = true
+    let isFetching = false
+
+    const loadWeather = async () => {
+      if (isFetching) return
+      isFetching = true
+      if (active) setWeatherLoading(true)
+
+      try {
+        const locations = WEATHER_GRID.map((point, index) => ({
+          id: `global-weather-${index}`,
+          name: `Global sample ${index + 1}`,
+          latitude: point.latitude,
+          longitude: point.longitude,
+          isSelected: false,
+        }))
+
+        // Add the searched location as a separate point when it is not
+        // already close to one of the global sample coordinates.
+        if (selectedLocation) {
+          const alreadyCovered = locations.some(
+            (point) =>
+              Math.abs(point.latitude - selectedLocation.lat) < 0.5 &&
+              Math.abs(point.longitude - selectedLocation.lon) < 0.5,
+          )
+
+          if (!alreadyCovered) {
+            locations.unshift({
+              id: `selected-${selectedLocation.id}`,
+              name: selectedLocation.name,
+              latitude: selectedLocation.lat,
+              longitude: selectedLocation.lon,
+              isSelected: true,
+            })
+          } else {
+            const nearestIndex = locations.reduce(
+              (bestIndex, point, index, array) => {
+                const best = array[bestIndex]
+                const distance =
+                  Math.abs(point.latitude - selectedLocation.lat) +
+                  Math.abs(point.longitude - selectedLocation.lon)
+                const bestDistance =
+                  Math.abs(best.latitude - selectedLocation.lat) +
+                  Math.abs(best.longitude - selectedLocation.lon)
+                return distance < bestDistance ? index : bestIndex
+              },
+              0,
+            )
+            locations[nearestIndex] = {
+              ...locations[nearestIndex],
+              name: selectedLocation.name,
+              isSelected: true,
+            }
+          }
+        }
+
+        const params = new URLSearchParams({
+          latitude: locations.map((point) => point.latitude).join(','),
+          longitude: locations.map((point) => point.longitude).join(','),
+          current: [
+            'temperature_2m',
+            'relative_humidity_2m',
+            'apparent_temperature',
+            'precipitation',
+            'rain',
+            'showers',
+            'snowfall',
+            'weather_code',
+            'wind_speed_10m',
+            'wind_direction_10m',
+          ].join(','),
+          timezone: 'auto',
+        })
+
+        const response = await fetch(`${WEATHER_FEED}?${params.toString()}`, {
+          cache: 'no-store',
+        })
+
+        if (!response.ok) {
+          throw new Error(`Weather service returned HTTP ${response.status}.`)
+        }
+
+        const data: OpenMeteoRecord[] | OpenMeteoRecord = await response.json()
+        if (!active) return
+
+        const records = Array.isArray(data) ? data : [data]
+
+        const updatedPoints: WeatherPoint[] = locations.flatMap((location, index) => {
+          const current = records[index]?.current
+
+          if (
+            !current ||
+            !Number.isFinite(current.temperature_2m) ||
+            !Number.isFinite(current.weather_code)
+          ) return []
+
+          return [{
+            ...location,
+            current: {
+              time: String(current.time || ''),
+              temperature_2m: Number(current.temperature_2m),
+              relative_humidity_2m: Number(current.relative_humidity_2m ?? 0),
+              apparent_temperature: Number(current.apparent_temperature ?? current.temperature_2m),
+              precipitation: Number(current.precipitation ?? 0),
+              rain: Number(current.rain ?? 0),
+              showers: Number(current.showers ?? 0),
+              snowfall: Number(current.snowfall ?? 0),
+              weather_code: Number(current.weather_code),
+              wind_speed_10m: Number(current.wind_speed_10m ?? 0),
+              wind_direction_10m: Number(current.wind_direction_10m ?? 0),
+            },
+          }]
+        })
+
+        setWeatherPoints(updatedPoints)
+        setWeatherFetchedAt(Date.now())
+        setWeatherError('')
+      } catch (error) {
+        if (active) {
+          setWeatherError(
+            error instanceof Error
+              ? `Unable to retrieve weather data: ${error.message}`
+              : 'Unable to retrieve weather data. Retrying automatically.',
+          )
+        }
+      } finally {
+        isFetching = false
+        if (active) setWeatherLoading(false)
+      }
+    }
+
+    loadWeather()
+    const interval = window.setInterval(loadWeather, WEATHER_REFRESH_INTERVAL)
+
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [selectedLocation])
 
   // USGS earthquake monitoring.
   useEffect(() => {
@@ -453,7 +687,6 @@ function App() {
 
           events.forEach((event) => knownEarthquakeIds.current.add(event.id))
 
-          // Keep the ID set bounded to avoid unlimited growth.
           if (knownEarthquakeIds.current.size > 2000) {
             knownEarthquakeIds.current = new Set(events.map((event) => event.id))
           }
@@ -708,7 +941,6 @@ function App() {
         const parsed = parseVolcanicActivity(xml)
         if (!active) return
 
-        // An empty but valid report feed is not a network error.
         setActivityFeed(parsed)
         setActivityError('')
       } catch {
@@ -742,6 +974,7 @@ function App() {
 
     setSearch(location.name)
     setSelected(location.name)
+    setSelectedLocation(location)
     setResults([])
     setMessage(`Moving to ${location.name}...`)
 
@@ -835,6 +1068,22 @@ function App() {
     })
   }
 
+  const flyToWeather = (point: WeatherPoint) => {
+    const viewer = viewerRef.current?.cesiumElement
+    setShowWeather(true)
+
+    if (!viewer) return
+
+    viewer.camera.flyTo({
+      destination: Cartesian3.fromDegrees(
+        point.longitude,
+        point.latitude,
+        700000,
+      ),
+      duration: 2,
+    })
+  }
+
   const searchLocations = async () => {
     const query = search.trim()
 
@@ -858,6 +1107,7 @@ function App() {
     if (cachedResults) {
       setResults(cachedResults)
       setSelected('')
+      setSelectedLocation(null)
       setMessage(
         cachedResults.length
           ? `${cachedResults.length} matching locations found`
@@ -877,6 +1127,7 @@ function App() {
     const currentRequest = ++requestNumber.current
     setLoading(true)
     setSelected('')
+    setSelectedLocation(null)
     setResults([])
     setMessage('Searching worldwide locations...')
     lastRequestTime.current = Date.now()
@@ -965,6 +1216,7 @@ function App() {
     setSearch('')
     setResults([])
     setSelected('')
+    setSelectedLocation(null)
     setMessage('')
     setLoading(false)
   }
@@ -987,6 +1239,11 @@ function App() {
     (alert) => alert.color_code.toUpperCase() === 'YELLOW',
   ).length
 
+  const visibleWeatherPoints = [
+    ...weatherPoints.filter((point) => point.isSelected),
+    ...weatherPoints.filter((point) => !point.isSelected),
+  ].slice(0, 8)
+
   return (
     <main style={styles.app}>
       {/* FULL-SCREEN GLOBE */}
@@ -1004,6 +1261,38 @@ function App() {
         style={styles.viewer}
       >
         <ImageryLayer imageryProvider={imageryProvider} />
+
+        {/* WORLDWIDE WEATHER MARKERS */}
+        {showWeather && weatherPoints.map((point) => (
+          <Entity
+            key={point.id}
+            name={`${point.name} weather`}
+            description={`
+              <h3>${escapeHtml(point.name)} · Weather</h3>
+              <p><b>Temperature:</b> ${point.current.temperature_2m.toFixed(1)} °C</p>
+              <p><b>Feels like:</b> ${point.current.apparent_temperature.toFixed(1)} °C</p>
+              <p><b>Condition:</b> ${escapeHtml(getWeatherDescription(point.current.weather_code))}</p>
+              <p><b>Humidity:</b> ${point.current.relative_humidity_2m}%</p>
+              <p><b>Precipitation:</b> ${point.current.precipitation} mm</p>
+              <p><b>Rain:</b> ${point.current.rain} mm</p>
+              <p><b>Snowfall:</b> ${point.current.snowfall} cm</p>
+              <p><b>Wind:</b> ${point.current.wind_speed_10m} km/h</p>
+              <p><b>Wind direction:</b> ${point.current.wind_direction_10m}°</p>
+              <p><b>Model time:</b> ${escapeHtml(point.current.time)}</p>
+              <p><i>Open-Meteo model-based weather data, not guaranteed direct station observations.</i></p>
+            `}
+            position={Cartesian3.fromDegrees(
+              point.longitude,
+              point.latitude,
+            )}
+            point={{
+              pixelSize: point.isSelected ? 15 : 9,
+              color: getWeatherColor(point.current.temperature_2m),
+              outlineColor: Color.WHITE,
+              outlineWidth: point.isSelected ? 2 : 1,
+            }}
+          />
+        ))}
 
         {showEarthquakes && earthquakes.map((earthquake) => (
           <Entity
@@ -1139,6 +1428,7 @@ function App() {
               setSearch(event.target.value)
               setResults([])
               setSelected('')
+              setSelectedLocation(null)
               setMessage('')
             }}
             onKeyDown={(event) => {
@@ -1219,6 +1509,110 @@ function App() {
                 ×
               </button>
             </div>
+
+            {/* WORLDWIDE WEATHER */}
+            <section style={styles.panel}>
+              <div style={styles.panelHeading}>
+                <div>
+                  <div style={styles.weatherTitle}>
+                    <span style={styles.weatherDot} />
+                    WORLDWIDE WEATHER
+                  </div>
+                  <div style={styles.panelSubtitle}>
+                    Open-Meteo · Global model-based conditions
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowWeather((value) => !value)}
+                  style={styles.layerButton}
+                >
+                  {showWeather ? 'Hide layer' : 'Show layer'}
+                </button>
+              </div>
+
+              <div style={styles.statsRow}>
+                <div style={styles.statBox}>
+                  <div style={styles.statNumber}>{weatherPoints.length}</div>
+                  <div style={styles.statLabel}>Weather locations</div>
+                </div>
+                <div style={styles.statBox}>
+                  <div style={styles.statNumber}>
+                    {weatherPoints.filter((point) => point.isSelected).length}
+                  </div>
+                  <div style={styles.statLabel}>Selected search</div>
+                </div>
+              </div>
+
+              {weatherLoading && weatherPoints.length === 0 && (
+                <div style={styles.statusMessage}>
+                  Loading worldwide weather data...
+                </div>
+              )}
+
+              {weatherError && (
+                <div style={styles.errorMessage}>{weatherError}</div>
+              )}
+
+              {!weatherLoading && !weatherError && weatherPoints.length === 0 && (
+                <div style={styles.statusMessage}>
+                  No weather locations were returned. The service will retry automatically.
+                </div>
+              )}
+
+              {visibleWeatherPoints.length > 0 && (
+                <div style={styles.eventList}>
+                  {visibleWeatherPoints.map((point) => (
+                    <button
+                      key={point.id}
+                      onClick={() => flyToWeather(point)}
+                      style={styles.eventItem}
+                    >
+                      <span
+                        style={{
+                          ...styles.weatherBadge,
+                          background: getWeatherColor(
+                            point.current.temperature_2m,
+                          ).toCssColorString(),
+                        }}
+                      >
+                        {point.current.temperature_2m.toFixed(0)}°
+                      </span>
+                      <span style={styles.eventText}>
+                        <span style={styles.eventPlace}>
+                          {point.isSelected ? `📍 ${point.name}` : point.name}
+                        </span>
+                        <span style={styles.eventDetails}>
+                          {getWeatherDescription(point.current.weather_code)}
+                        </span>
+                        <span style={styles.eventDetails}>
+                          Humidity {point.current.relative_humidity_2m}% · Wind {point.current.wind_speed_10m} km/h
+                        </span>
+                        <span style={styles.eventDetails}>
+                          Rain {point.current.precipitation} mm
+                        </span>
+                      </span>
+                      <span style={styles.eventArrow}>›</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div style={styles.feedFooter}>
+                <span>
+                  Checked: {weatherFetchedAt
+                    ? new Date(weatherFetchedAt).toLocaleTimeString()
+                    : 'Waiting for data'}
+                </span>
+                <span>Refresh: 10 minutes</span>
+              </div>
+
+              <div style={styles.feedSource}>
+                Data: Open-Meteo · Current weather model data
+                <br />Markers show distributed global sample locations, not every coordinate on Earth.
+                <br />Weather values are model-based and are not guaranteed to be direct weather-station observations.
+                <br />The model's reported time is shown when you select a weather marker.
+              </div>
+            </section>
 
             {/* EARTHQUAKES */}
             <section style={styles.panel}>
@@ -1973,6 +2367,31 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '50%',
     background: '#ef4444',
     boxShadow: '0 0 9px #ef4444',
+  },
+  weatherTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 14,
+    fontWeight: 700,
+  },
+  weatherDot: {
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    background: '#38bdf8',
+    boxShadow: '0 0 9px #38bdf8',
+  },
+  weatherBadge: {
+    minWidth: 48,
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    color: '#111827',
+    fontWeight: 800,
+    fontSize: 13,
   },
   volcanoTitle: {
     display: 'flex',
