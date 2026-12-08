@@ -14,12 +14,16 @@ export default defineConfig({
 
   plugins: [
     react(),
+
     viteStaticCopy({
       targets: [
-        { src: `${cesiumSource}/Workers`, dest: 'cesium' },
-        { src: `${cesiumSource}/ThirdParty`, dest: 'cesium' },
-        { src: `${cesiumSource}/Assets`, dest: 'cesium' },
-        { src: `${cesiumSource}/Widgets`, dest: 'cesium' },
+        {
+          src: `${cesiumSource}/**/*`,
+          dest: 'cesium',
+          rename: {
+            stripBase: 4,
+          },
+        },
       ],
     }),
   ],
