@@ -104,8 +104,7 @@ type VolcanoFeed = {
 const EARTHQUAKE_FEED =
   'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson'
 
-const VOLCANO_FEED =
-  'https://webservices.volcano.si.edu/geoserver/GVP-VOTW/ows?service=WFS&version=2.0.0&request=GetFeature&typeName=GVP-VOTW%3ASmithsonian_VOTW_Holocene_Volcanoes&outputFormat=application%2Fjson&count=2000'
+const VOLCANO_FEED = '/world-in-view/data/volcanoes.geojson'
 
 const REFRESH_INTERVAL = 60000
 const VOLCANO_REFRESH_INTERVAL = 86400000
