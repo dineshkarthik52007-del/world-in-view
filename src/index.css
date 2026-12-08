@@ -7,29 +7,42 @@ html,
 body,
 #root {
   width: 100%;
-  min-width: 320px;
+  height: 100%;
+  min-width: 100%;
   min-height: 100%;
   margin: 0;
   padding: 0;
 }
 
-html {
-  background: #080e1b;
-}
-
+html,
 body {
-  min-height: 100vh;
-  font-family: Arial, Helvetica, sans-serif;
-  background: #080e1b;
-  color: #e8efff;
-}
-
-button,
-input,
-select {
-  font: inherit;
+  overflow: hidden;
+  background: #050914;
 }
 
 #root {
-  min-height: 100vh;
+  max-width: none;
+  text-align: initial;
+}
+
+body {
+  font-family: Arial, sans-serif;
+}
+
+.cesium-viewer,
+.cesium-widget,
+.cesium-widget canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.cesium-viewer {
+  position: absolute !important;
+  inset: 0 !important;
+}
+
+.cesium-widget {
+  position: absolute !important;
+  inset: 0 !important;
+  overflow: hidden;
 }
