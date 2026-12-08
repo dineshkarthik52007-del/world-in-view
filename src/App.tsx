@@ -143,7 +143,7 @@ const REFRESH_INTERVAL = 60000
 const VOLCANO_REFRESH_INTERVAL = 86400000
 const ACTIVITY_REFRESH_INTERVAL = 21600000
 const USGS_ALERT_REFRESH_INTERVAL = 300000
-const ALERT_MAGNITUDE = 5.0
+const ALERT_MAGNITUDE = 5
 
 const continents: LocationResult[] = [
   { id: 'asia', name: 'Asia', type: 'Continent', lat: 34, lon: 100, details: 'Asia' },
@@ -154,6 +154,15 @@ const continents: LocationResult[] = [
   { id: 'australia', name: 'Australia', type: 'Continent', lat: -25, lon: 135, details: 'Australia' },
   { id: 'antarctica', name: 'Antarctica', type: 'Continent', lat: -82, lon: 0, details: 'Antarctica' },
 ]
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
 
 function getLocationType(properties: NonNullable<PhotonFeature['properties']>) {
   const value = `${properties.type || ''} ${properties.osm_value || ''}`.toLowerCase()
@@ -216,6 +225,7 @@ function getAlertColor(colorCode: string) {
 
 function parseVolcanicActivity(xml: string): ActivityFeed {
   const xmlDocument = new DOMParser().parseFromString(xml, 'application/xml')
+
   if (xmlDocument.querySelector('parsererror')) {
     throw new Error('The volcanic activity XML is invalid.')
   }
@@ -407,15 +417,18 @@ function App() {
           }
 
           const [longitude, latitude, depth] = coordinates
+
           if (
             !Number.isFinite(longitude) ||
             !Number.isFinite(latitude) ||
-            !Number.isFinite(depth)
+            !Number.isFinite(depth) ||
+            Math.abs(latitude) > 90 ||
+            Math.abs(longitude) > 180
           ) return []
 
           return [{
             id: feature.id,
-            magnitude: properties.mag ?? null,
+            magnitude: Number.isFinite(properties.mag) ? properties.mag! : null,
             place: properties.place || 'Location not specified',
             time: properties.time!,
             updated: properties.updated || properties.time!,
@@ -440,21 +453,34 @@ function App() {
 
           events.forEach((event) => knownEarthquakeIds.current.add(event.id))
 
+          // Keep the ID set bounded to avoid unlimited growth.
+          if (knownEarthquakeIds.current.size > 2000) {
+            knownEarthquakeIds.current = new Set(events.map((event) => event.id))
+          }
+
           if (newSignificantEvents.length > 0) {
             const latestAlert = newSignificantEvents[0]
             setSignificantAlert(latestAlert)
 
-            if ('Notification' in window && Notification.permission === 'granted') {
-              const notification = new Notification(
-                `M${latestAlert.magnitude?.toFixed(1)} Earthquake Reported`,
-                {
-                  body: `${latestAlert.place} · ${new Date(latestAlert.time).toLocaleString()}`,
-                  tag: `world-in-view-${latestAlert.id}`,
-                },
-              )
-              notification.onclick = () => {
-                window.focus()
-                notification.close()
+            if (
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              try {
+                const notification = new Notification(
+                  `M${latestAlert.magnitude?.toFixed(1)} Earthquake Reported`,
+                  {
+                    body: `${latestAlert.place} · ${new Date(latestAlert.time).toLocaleString()}`,
+                    tag: `world-in-view-${latestAlert.id}`,
+                  },
+                )
+                notification.onclick = () => {
+                  window.focus()
+                  notification.close()
+                }
+              } catch {
+                // Browser notification display may be unavailable.
               }
             }
           }
@@ -478,6 +504,7 @@ function App() {
 
     loadEarthquakes()
     const interval = window.setInterval(loadEarthquakes, REFRESH_INTERVAL)
+
     return () => {
       active = false
       window.clearInterval(interval)
@@ -489,6 +516,7 @@ function App() {
       setNotificationPermission('unsupported')
       return
     }
+
     try {
       setNotificationPermission(await Notification.requestPermission())
     } catch {
@@ -517,10 +545,12 @@ function App() {
         const records: Volcano[] = data.features.flatMap((feature, index) => {
           const coordinates = feature.geometry?.coordinates
           const properties = feature.properties || {}
+
           if (!coordinates || coordinates.length < 2) return []
 
           const longitude = Number(coordinates[0])
           const latitude = Number(coordinates[1])
+
           if (
             !Number.isFinite(longitude) ||
             !Number.isFinite(latitude) ||
@@ -580,6 +610,7 @@ function App() {
 
     loadVolcanoes()
     const interval = window.setInterval(loadVolcanoes, VOLCANO_REFRESH_INTERVAL)
+
     return () => {
       active = false
       window.clearInterval(interval)
@@ -602,13 +633,14 @@ function App() {
         })
         if (!response.ok) throw new Error('USGS volcano alert service unavailable.')
 
-        const data = await response.json()
+        const data: unknown = await response.json()
         if (!Array.isArray(data)) throw new Error('Invalid USGS volcano alert data.')
         if (!active) return
 
         const alerts: USGSVolcanoAlert[] = data.filter((item: unknown) => {
           if (!item || typeof item !== 'object') return false
           const record = item as Record<string, unknown>
+
           return (
             typeof record.volcano_name === 'string' &&
             typeof record.alert_level === 'string' &&
@@ -623,6 +655,7 @@ function App() {
               normalizeVolcanoName(volcano.name) ===
               normalizeVolcanoName(alert.volcano_name),
           )
+
           return {
             ...alert,
             latitude: matchingVolcano?.latitude ?? null,
@@ -650,6 +683,7 @@ function App() {
       loadVolcanoAlerts,
       USGS_ALERT_REFRESH_INTERVAL,
     )
+
     return () => {
       active = false
       window.clearInterval(interval)
@@ -672,11 +706,9 @@ function App() {
 
         const xml = await response.text()
         const parsed = parseVolcanicActivity(xml)
-        if (parsed.events.length === 0) {
-          throw new Error('No volcanic activity reports were found.')
-        }
         if (!active) return
 
+        // An empty but valid report feed is not a network error.
         setActivityFeed(parsed)
         setActivityError('')
       } catch {
@@ -693,6 +725,7 @@ function App() {
 
     loadActivity()
     const interval = window.setInterval(loadActivity, ACTIVITY_REFRESH_INTERVAL)
+
     return () => {
       active = false
       window.clearInterval(interval)
@@ -701,6 +734,7 @@ function App() {
 
   const flyToLocation = (location: LocationResult) => {
     const viewer = viewerRef.current?.cesiumElement
+
     if (!viewer) {
       setMessage('The globe is still loading. Please try again.')
       return
@@ -735,6 +769,7 @@ function App() {
   const flyToEarthquake = (earthquake: Earthquake) => {
     const viewer = viewerRef.current?.cesiumElement
     if (!viewer) return
+
     viewer.camera.flyTo({
       destination: Cartesian3.fromDegrees(
         earthquake.longitude,
@@ -748,6 +783,7 @@ function App() {
   const flyToVolcano = (volcano: Volcano) => {
     const viewer = viewerRef.current?.cesiumElement
     if (!viewer) return
+
     viewer.camera.flyTo({
       destination: Cartesian3.fromDegrees(
         volcano.longitude,
@@ -761,8 +797,10 @@ function App() {
   const flyToActivity = (activity: VolcanicActivity) => {
     const viewer = viewerRef.current?.cesiumElement
     if (!viewer) return
+
     setShowActivity(true)
     setSelectedActivity(activity)
+
     viewer.camera.flyTo({
       destination: Cartesian3.fromDegrees(
         activity.longitude,
@@ -776,6 +814,7 @@ function App() {
   const flyToVolcanoAlert = (alert: USGSAlertWithLocation) => {
     setSelectedVolcanoAlert(alert)
     setShowVolcanoAlerts(true)
+
     const viewer = viewerRef.current?.cesiumElement
     if (!viewer) return
 
@@ -798,6 +837,7 @@ function App() {
 
   const searchLocations = async () => {
     const query = search.trim()
+
     if (!query) {
       setMessage('Enter a country, state, district or city.')
       return
@@ -806,6 +846,7 @@ function App() {
     const continentMatch = continents.find(
       (item) => item.name.toLowerCase() === query.toLowerCase(),
     )
+
     if (continentMatch) {
       flyToLocation(continentMatch)
       return
@@ -813,6 +854,7 @@ function App() {
 
     const cacheKey = query.toLowerCase()
     const cachedResults = requestCache.current.get(cacheKey)
+
     if (cachedResults) {
       setResults(cachedResults)
       setSelected('')
@@ -826,6 +868,7 @@ function App() {
 
     const now = Date.now()
     const wait = 1000 - (now - lastRequestTime.current)
+
     if (wait > 0) {
       setMessage('Please wait a moment before searching again.')
       return
@@ -839,23 +882,39 @@ function App() {
     lastRequestTime.current = Date.now()
 
     try {
-      const params = new URLSearchParams({ q: query, limit: '8', lang: 'en' })
+      const params = new URLSearchParams({
+        q: query,
+        limit: '8',
+        lang: 'en',
+      })
+
       const response = await fetch(
         `https://photon.komoot.io/api/?${params.toString()}`,
       )
+
       if (!response.ok) throw new Error('Location search service unavailable.')
 
       const data = await response.json()
       if (currentRequest !== requestNumber.current) return
 
-      const features: PhotonFeature[] = data.features || []
+      const features: PhotonFeature[] = Array.isArray(data.features)
+        ? data.features
+        : []
+
       const locations = features.flatMap((feature, index): LocationResult[] => {
         const properties = feature.properties || {}
         const coordinates = feature.geometry?.coordinates
+
         if (!coordinates || !properties.name) return []
 
         const [lon, lat] = coordinates
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return []
+
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lon) ||
+          Math.abs(lat) > 90 ||
+          Math.abs(lon) > 180
+        ) return []
 
         const details = [
           properties.state,
@@ -897,6 +956,7 @@ function App() {
 
   const zoomIn = () =>
     viewerRef.current?.cesiumElement?.camera.zoomIn(1000000)
+
   const zoomOut = () =>
     viewerRef.current?.cesiumElement?.camera.zoomOut(1000000)
 
@@ -919,15 +979,13 @@ function App() {
       (event) => event.category === 'Continuing eruptive activity',
     ).length || 0
 
-  const orangeAlertCount =
-    volcanoAlerts.filter(
-      (alert) => alert.color_code.toUpperCase() === 'ORANGE',
-    ).length
+  const orangeAlertCount = volcanoAlerts.filter(
+    (alert) => alert.color_code.toUpperCase() === 'ORANGE',
+  ).length
 
-  const yellowAlertCount =
-    volcanoAlerts.filter(
-      (alert) => alert.color_code.toUpperCase() === 'YELLOW',
-    ).length
+  const yellowAlertCount = volcanoAlerts.filter(
+    (alert) => alert.color_code.toUpperCase() === 'YELLOW',
+  ).length
 
   return (
     <main style={styles.app}>
@@ -953,13 +1011,13 @@ function App() {
             name={`Magnitude ${earthquake.magnitude ?? 'Unknown'} earthquake`}
             description={`
               <h3>Earthquake information</h3>
-              <p><b>Location:</b> ${earthquake.place}</p>
-              <p><b>Magnitude:</b> ${earthquake.magnitude ?? 'Not available'}</p>
-              <p><b>Depth:</b> ${earthquake.depth} km</p>
-              <p><b>Occurrence:</b> ${new Date(earthquake.time).toUTCString()}</p>
-              <p><b>USGS alert:</b> ${earthquake.alert || 'Not assigned'}</p>
+              <p><b>Location:</b> ${escapeHtml(earthquake.place)}</p>
+              <p><b>Magnitude:</b> ${escapeHtml(earthquake.magnitude ?? 'Not available')}</p>
+              <p><b>Depth:</b> ${escapeHtml(earthquake.depth)} km</p>
+              <p><b>Occurrence:</b> ${escapeHtml(new Date(earthquake.time).toUTCString())}</p>
+              <p><b>USGS alert:</b> ${escapeHtml(earthquake.alert || 'Not assigned')}</p>
               <p><b>Tsunami flag:</b> ${earthquake.tsunami ? 'Yes' : 'No'}</p>
-              <p><a href="${earthquake.url}" target="_blank" rel="noopener noreferrer">View official USGS event</a></p>
+              <p><a href="${escapeHtml(earthquake.url)}" target="_blank" rel="noopener noreferrer">View official USGS event</a></p>
             `}
             position={Cartesian3.fromDegrees(
               earthquake.longitude,
@@ -979,11 +1037,11 @@ function App() {
             key={`volcano-${volcano.id}`}
             name={volcano.name}
             description={`
-              <h3>${volcano.name}</h3>
-              <p><b>Country:</b> ${volcano.country}</p>
-              <p><b>Volcano type:</b> ${volcano.type}</p>
-              <p><b>Last known eruption:</b> ${volcano.lastEruption}</p>
-              <p><b>Elevation:</b> ${volcano.elevation !== null ? `${volcano.elevation} m` : 'Not available'}</p>
+              <h3>${escapeHtml(volcano.name)}</h3>
+              <p><b>Country:</b> ${escapeHtml(volcano.country)}</p>
+              <p><b>Volcano type:</b> ${escapeHtml(volcano.type)}</p>
+              <p><b>Last known eruption:</b> ${escapeHtml(volcano.lastEruption)}</p>
+              <p><b>Elevation:</b> ${escapeHtml(volcano.elevation !== null ? `${volcano.elevation} m` : 'Not available')}</p>
               <p><i>Catalogue record only. This does not indicate an ongoing eruption.</i></p>
               <p><a href="https://volcano.si.edu/" target="_blank" rel="noopener noreferrer">Smithsonian Global Volcanism Program</a></p>
             `}
@@ -1005,14 +1063,14 @@ function App() {
             key={`activity-${activity.id}`}
             name={`${activity.name} - ${activity.category}`}
             description={`
-              <h3>${activity.name}</h3>
-              <p><b>Country:</b> ${activity.country}</p>
-              <p><b>Report category:</b> ${activity.category}</p>
-              <p><b>Report period:</b> ${activity.reportPeriod}</p>
-              <p><b>Publication:</b> ${activity.publishedAt ? new Date(activity.publishedAt).toUTCString() : 'Not available'}</p>
-              <p><b>Report:</b> ${activity.description}</p>
-              <p><b>Reporting source:</b> ${activity.source}</p>
-              <p><a href="${activity.link}" target="_blank" rel="noopener noreferrer">Open official report</a></p>
+              <h3>${escapeHtml(activity.name)}</h3>
+              <p><b>Country:</b> ${escapeHtml(activity.country)}</p>
+              <p><b>Report category:</b> ${escapeHtml(activity.category)}</p>
+              <p><b>Report period:</b> ${escapeHtml(activity.reportPeriod)}</p>
+              <p><b>Publication:</b> ${escapeHtml(activity.publishedAt ? new Date(activity.publishedAt).toUTCString() : 'Not available')}</p>
+              <p><b>Report:</b> ${escapeHtml(activity.description)}</p>
+              <p><b>Reporting source:</b> ${escapeHtml(activity.source)}</p>
+              <p><a href="${escapeHtml(activity.link)}" target="_blank" rel="noopener noreferrer">Open official report</a></p>
               <p><i>Weekly report. This is not a real-time sensor observation.</i></p>
             `}
             position={Cartesian3.fromDegrees(
@@ -1034,12 +1092,12 @@ function App() {
               key={`usgs-alert-${alert.notice_identifier}`}
               name={`${alert.volcano_name} - ${alert.alert_level}`}
               description={`
-                <h3>${alert.volcano_name}</h3>
-                <p><b>Alert level:</b> ${alert.alert_level}</p>
-                <p><b>Alert colour:</b> ${alert.color_code}</p>
-                <p><b>Observatory:</b> ${alert.obs_fullname}</p>
-                <p><b>Notice issued:</b> ${alert.sent_utc} UTC</p>
-                <p><a href="${alert.notice_url}" target="_blank" rel="noopener noreferrer">Open official USGS notice</a></p>
+                <h3>${escapeHtml(alert.volcano_name)}</h3>
+                <p><b>Alert level:</b> ${escapeHtml(alert.alert_level)}</p>
+                <p><b>Alert colour:</b> ${escapeHtml(alert.color_code)}</p>
+                <p><b>Observatory:</b> ${escapeHtml(alert.obs_fullname)}</p>
+                <p><b>Notice issued:</b> ${escapeHtml(alert.sent_utc)} UTC</p>
+                <p><a href="${escapeHtml(alert.notice_url)}" target="_blank" rel="noopener noreferrer">Open official USGS notice</a></p>
                 <p><i>Current elevated alert from USGS monitored volcanoes. Coverage is not global.</i></p>
               `}
               position={Cartesian3.fromDegrees(
@@ -1057,7 +1115,7 @@ function App() {
         ))}
       </Viewer>
 
-      {/* SMALL HEADER */}
+      {/* HEADER */}
       <header style={styles.header}>
         <h1 style={styles.logo}>🌍 WORLD IN VIEW</h1>
         <p style={styles.subtitle}>Live Global Monitoring Platform</p>
@@ -1071,7 +1129,7 @@ function App() {
         {dashboardOpen ? '✕ Close dashboard' : '☰ Monitoring'}
       </button>
 
-      {/* SEARCH */}
+      {/* LOCATION SEARCH */}
       <section style={styles.searchPanel}>
         <div style={styles.searchBox}>
           <span style={{ fontSize: 20 }}>⌕</span>
@@ -1089,9 +1147,11 @@ function App() {
             placeholder="Search country, state, district, city..."
             style={styles.input}
           />
+
           {search && (
             <button onClick={clearSearch} style={styles.clearButton}>×</button>
           )}
+
           <button
             onClick={searchLocations}
             disabled={loading}
@@ -1135,7 +1195,7 @@ function App() {
         {selected && <p style={styles.selected}>✓ Selected: {selected}</p>}
       </section>
 
-      {/* COLLAPSIBLE MONITORING DASHBOARD */}
+      {/* MONITORING DASHBOARD */}
       {dashboardOpen && (
         <>
           <button
@@ -1160,7 +1220,7 @@ function App() {
               </button>
             </div>
 
-            {/* EARTHQUAKE PANEL */}
+            {/* EARTHQUAKES */}
             <section style={styles.panel}>
               <div style={styles.panelHeading}>
                 <div>
@@ -1204,6 +1264,7 @@ function App() {
                           : 'Enable alerts for newly reported M5.0+ earthquakes'}
                   </span>
                 </div>
+
                 {notificationPermission === 'default' && (
                   <button
                     onClick={enableNotifications}
@@ -1212,6 +1273,7 @@ function App() {
                     Enable
                   </button>
                 )}
+
                 {notificationPermission === 'granted' && (
                   <span style={styles.enabledLabel}>Enabled ✓</span>
                 )}
@@ -1301,7 +1363,7 @@ function App() {
               </div>
             </section>
 
-            {/* VOLCANO CATALOGUE PANEL */}
+            {/* VOLCANO CATALOGUE */}
             <section style={styles.panel}>
               <div style={styles.panelHeading}>
                 <div>
@@ -1373,7 +1435,7 @@ function App() {
               </div>
             </section>
 
-            {/* CURRENT USGS VOLCANO ALERTS PANEL */}
+            {/* USGS VOLCANO ALERTS */}
             <section style={styles.panel}>
               <div style={styles.panelHeading}>
                 <div>
@@ -1491,7 +1553,9 @@ function App() {
                         <span style={styles.eventDetails}>{alert.alert_level}</span>
                         <span style={styles.eventDetails}>{alert.obs_fullname}</span>
                         <span style={styles.eventDetails}>
-                          Notice: {new Date(alert.sent_unixtime * 1000).toLocaleDateString()}
+                          Notice: {Number.isFinite(alert.sent_unixtime)
+                            ? new Date(alert.sent_unixtime * 1000).toLocaleDateString()
+                            : alert.sent_utc}
                         </span>
                       </span>
                       <span style={styles.eventArrow}>›</span>
@@ -1515,7 +1579,7 @@ function App() {
               </div>
             </section>
 
-            {/* WEEKLY VOLCANIC ACTIVITY PANEL */}
+            {/* WEEKLY VOLCANIC ACTIVITY */}
             <section style={styles.panel}>
               <div style={styles.panelHeading}>
                 <div>
@@ -1567,6 +1631,12 @@ function App() {
 
               {activityFeed && (
                 <>
+                  {activityFeed.events.length === 0 && (
+                    <div style={styles.statusMessage}>
+                      The report feed loaded successfully, but it currently contains no mappable activity entries.
+                    </div>
+                  )}
+
                   {selectedActivity && (
                     <div style={styles.selectedActivity}>
                       <div style={styles.alertHeading}>
@@ -2246,4 +2316,5 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
   },
 }
+
 export default App
