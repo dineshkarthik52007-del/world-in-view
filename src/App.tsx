@@ -1,3 +1,4 @@
+import CycloneMonitoring from './CycloneMonitoring'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   UrlTemplateImageryProvider,
@@ -2172,6 +2173,7 @@ function App() {
                 <br />The website checks for report updates every 6 hours.
               </div>
             </section>
+            <CycloneMonitoring viewerRef={viewerRef} />
           </aside>
         </>
       )}
