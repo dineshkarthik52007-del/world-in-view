@@ -1614,6 +1614,42 @@ function App() {
               </div>
             </section>
             <WeatherMonitoring viewerRef={viewerRef} />
+            {/* WORLDWIDE WEATHER */}
+<section style={styles.panel}>
+  <div style={styles.weatherTitle}>
+    <span style={styles.weatherDot}></span>
+    WORLDWIDE WEATHER
+  </div>
+
+  <button
+    style={styles.layerButton}
+    onClick={() => setShowWeather(!showWeather)}
+  >
+    {showWeather ? 'Hide Weather Layer' : 'Show Weather Layer'}
+  </button>
+
+  <p style={styles.muted}>
+    {weatherLoading
+      ? 'Loading weather data...'
+      : `${weatherPoints.length} weather locations`}
+  </p>
+
+  {weatherError && <p style={styles.error}>{weatherError}</p>}
+
+  {weatherPoints.slice(0, 6).map((point) => (
+    <div key={point.id} style={styles.activityItem}>
+      <strong>{point.name}</strong>
+      <span>{point.current.temperature}°C</span>
+      <p style={styles.muted}>
+        {getWeatherDescription(point.current.weatherCode)}
+      </p>
+    </div>
+  ))}
+
+  <p style={styles.muted}>
+    Data: Open-Meteo · Current model-based weather
+  </p>
+</section>
 
             {/* EARTHQUAKES */}
             <section style={styles.panel}>
@@ -2735,6 +2771,20 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 25,
     cursor: 'pointer',
   },
+  weatherTitle: {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  fontSize: 14,
+  fontWeight: 700,
+},
+weatherDot: {
+  width: 9,
+  height: 9,
+  borderRadius: '50%',
+  background: '#38bdf8',
+  boxShadow: '0 0 8px #38bdf8',
+},
 }
 
 export default App
