@@ -4,7 +4,6 @@ import react from '@vitejs/plugin-react'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
 
 const cesiumSource = 'node_modules/cesium/Build/Cesium'
-const cesiumBase = 'cesium'
 
 export default defineConfig({
   base: '/world-in-view/',
@@ -15,13 +14,12 @@ export default defineConfig({
 
   plugins: [
     react(),
-
     viteStaticCopy({
       targets: [
-        { src: `${cesiumSource}/Workers`, dest: cesiumBase },
-        { src: `${cesiumSource}/ThirdParty`, dest: cesiumBase },
-        { src: `${cesiumSource}/Assets`, dest: cesiumBase },
-        { src: `${cesiumSource}/Widgets`, dest: cesiumBase },
+        { src: `${cesiumSource}/Workers`, dest: 'cesium' },
+        { src: `${cesiumSource}/ThirdParty`, dest: 'cesium' },
+        { src: `${cesiumSource}/Assets`, dest: 'cesium' },
+        { src: `${cesiumSource}/Widgets`, dest: 'cesium' },
       ],
     }),
   ],
