@@ -1,3 +1,4 @@
+import TsunamiMonitoring from './TsunamiMonitoring'
 import CycloneMonitoring from './CycloneMonitoring'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -2174,6 +2175,7 @@ function App() {
               </div>
             </section>
             <CycloneMonitoring viewerRef={viewerRef} />
+            <TsunamiMonitoring viewerRef={viewerRef} />
           </aside>
         </>
       )}
