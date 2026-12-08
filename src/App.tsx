@@ -1,12 +1,13 @@
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   UrlTemplateImageryProvider,
   Credit,
   Cartesian3,
   Rectangle,
+  Color,
 } from 'cesium'
-import { Viewer, ImageryLayer } from 'resium'
+import { Viewer, ImageryLayer, Entity } from 'resium'
 import 'cesium/Build/Cesium/Widgets/widgets.css'
 
 type LocationResult = {
@@ -37,6 +38,49 @@ type PhotonFeature = {
   }
 }
 
+type Earthquake = {
+  id: string
+  magnitude: number | null
+  place: string
+  time: number
+  updated: number
+  longitude: number
+  latitude: number
+  depth: number
+  url: string
+  tsunami: number
+  alert: string | null
+}
+
+type USGSFeature = {
+  id: string
+  geometry?: {
+    coordinates?: [number, number, number]
+  }
+  properties?: {
+    mag?: number | null
+    place?: string
+    time?: number
+    updated?: number
+    url?: string
+    tsunami?: number
+    alert?: string | null
+  }
+}
+
+type USGSFeed = {
+  metadata?: {
+    generated?: number
+    count?: number
+  }
+  features?: USGSFeature[]
+}
+
+const EARTHQUAKE_FEED =
+  'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson'
+
+const REFRESH_INTERVAL = 60000
+
 const continents: LocationResult[] = [
   { id: 'asia', name: 'Asia', type: 'Continent', lat: 34, lon: 100, details: 'Asia' },
   { id: 'africa', name: 'Africa', type: 'Continent', lat: 0, lon: 20, details: 'Africa' },
@@ -62,6 +106,19 @@ function getLocationType(properties: NonNullable<PhotonFeature['properties']>) {
     : 'Location'
 }
 
+function getMagnitudeColor(magnitude: number | null) {
+  if (magnitude === null) return Color.GRAY
+  if (magnitude >= 5) return Color.RED
+  if (magnitude >= 3) return Color.ORANGE
+  if (magnitude >= 1) return Color.YELLOW
+  return Color.LIME
+}
+
+function getMagnitudeSize(magnitude: number | null) {
+  if (magnitude === null) return 7
+  return Math.max(7, Math.min(24, 7 + magnitude * 2.5))
+}
+
 function App() {
   const viewerRef = useRef<any>(null)
   const lastRequestTime = useRef(0)
@@ -74,6 +131,13 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
 
+  const [earthquakes, setEarthquakes] = useState<Earthquake[]>([])
+  const [earthquakeLoading, setEarthquakeLoading] = useState(true)
+  const [earthquakeError, setEarthquakeError] = useState('')
+  const [feedGeneratedAt, setFeedGeneratedAt] = useState<number | null>(null)
+  const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null)
+  const [showEarthquakes, setShowEarthquakes] = useState(true)
+
   const imageryProvider = useMemo(
     () =>
       new UrlTemplateImageryProvider({
@@ -83,6 +147,100 @@ function App() {
       }),
     [],
   )
+
+  // Fetch real earthquake information from the USGS feed.
+  useEffect(() => {
+    let active = true
+    let isFetching = false
+
+    const loadEarthquakes = async () => {
+      if (isFetching) return
+
+      isFetching = true
+
+      if (active) {
+        setEarthquakeLoading(true)
+      }
+
+      try {
+        const response = await fetch(EARTHQUAKE_FEED, {
+          cache: 'no-store',
+        })
+
+        if (!response.ok) {
+          throw new Error('USGS earthquake service is unavailable.')
+        }
+
+        const data = (await response.json()) as USGSFeed
+
+        if (!active) return
+
+        const events: Earthquake[] = (data.features || [])
+          .flatMap((feature) => {
+            const coordinates = feature.geometry?.coordinates
+            const properties = feature.properties
+
+            if (!coordinates || !properties || !Number.isFinite(properties.time)) {
+              return []
+            }
+
+            const [longitude, latitude, depth] = coordinates
+
+            if (
+              !Number.isFinite(longitude) ||
+              !Number.isFinite(latitude) ||
+              !Number.isFinite(depth)
+            ) {
+              return []
+            }
+
+            return [{
+              id: feature.id,
+              magnitude: properties.mag ?? null,
+              place: properties.place || 'Location not specified',
+              time: properties.time!,
+              updated: properties.updated || properties.time!,
+              longitude,
+              latitude,
+              depth,
+              url: properties.url || 'https://earthquake.usgs.gov/',
+              tsunami: properties.tsunami || 0,
+              alert: properties.alert || null,
+            }]
+          })
+          .sort((a, b) => b.time - a.time)
+
+        setEarthquakes(events)
+        setFeedGeneratedAt(data.metadata?.generated || null)
+        setLastFetchedAt(Date.now())
+        setEarthquakeError('')
+      } catch {
+        if (active) {
+          setEarthquakeError(
+            'Unable to retrieve the latest USGS earthquake data. Retrying automatically.',
+          )
+        }
+      } finally {
+        isFetching = false
+
+        if (active) {
+          setEarthquakeLoading(false)
+        }
+      }
+    }
+
+    loadEarthquakes()
+
+    const interval = window.setInterval(
+      loadEarthquakes,
+      REFRESH_INTERVAL,
+    )
+
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [])
 
   const flyToLocation = (location: LocationResult) => {
     const viewer = viewerRef.current?.cesiumElement
@@ -121,6 +279,21 @@ function App() {
         duration: 2.5,
       })
     }
+  }
+
+  const flyToEarthquake = (earthquake: Earthquake) => {
+    const viewer = viewerRef.current?.cesiumElement
+
+    if (!viewer) return
+
+    viewer.camera.flyTo({
+      destination: Cartesian3.fromDegrees(
+        earthquake.longitude,
+        earthquake.latitude,
+        500000,
+      ),
+      duration: 2.5,
+    })
   }
 
   const searchLocations = async () => {
@@ -283,6 +456,38 @@ function App() {
         style={styles.viewer}
       >
         <ImageryLayer imageryProvider={imageryProvider} />
+
+        {showEarthquakes &&
+          earthquakes.map((earthquake) => {
+            const magnitude = earthquake.magnitude
+
+            return (
+              <Entity
+                key={earthquake.id}
+                name={`Magnitude ${magnitude ?? 'Unknown'} earthquake`}
+                description={`
+                  <h3>Earthquake information</h3>
+                  <p><b>Location:</b> ${earthquake.place}</p>
+                  <p><b>Magnitude:</b> ${magnitude ?? 'Not available'}</p>
+                  <p><b>Depth:</b> ${earthquake.depth} km</p>
+                  <p><b>Occurrence:</b> ${new Date(earthquake.time).toUTCString()}</p>
+                  <p><b>USGS alert:</b> ${earthquake.alert || 'Not assigned'}</p>
+                  <p><b>Tsunami flag:</b> ${earthquake.tsunami ? 'Yes' : 'No'}</p>
+                  <p><a href="${earthquake.url}" target="_blank" rel="noopener noreferrer">View official USGS event</a></p>
+                `}
+                position={Cartesian3.fromDegrees(
+                  earthquake.longitude,
+                  earthquake.latitude,
+                )}
+                point={{
+                  pixelSize: getMagnitudeSize(magnitude),
+                  color: getMagnitudeColor(magnitude),
+                  outlineColor: Color.WHITE,
+                  outlineWidth: 1,
+                }}
+              />
+            )
+          })}
       </Viewer>
 
       <header style={styles.header}>
@@ -361,6 +566,108 @@ function App() {
         {selected && (
           <p style={styles.selected}>✓ Selected: {selected}</p>
         )}
+      </section>
+
+      <section style={styles.earthquakePanel}>
+        <div style={styles.panelHeading}>
+          <div>
+            <div style={styles.panelTitle}>
+              <span style={styles.liveDot} />
+              LIVE EARTHQUAKES
+            </div>
+            <div style={styles.panelSubtitle}>
+              USGS · Past 60 minutes
+            </div>
+          </div>
+
+          <button
+            onClick={() => setShowEarthquakes((value) => !value)}
+            style={styles.layerButton}
+          >
+            {showEarthquakes ? 'Hide layer' : 'Show layer'}
+          </button>
+        </div>
+
+        <div style={styles.statsRow}>
+          <div style={styles.statBox}>
+            <div style={styles.statNumber}>{earthquakes.length}</div>
+            <div style={styles.statLabel}>Reported events</div>
+          </div>
+
+          <div style={styles.statBox}>
+            <div style={styles.statNumber}>
+              {earthquakes.filter((event) => (event.magnitude ?? 0) >= 4.5).length}
+            </div>
+            <div style={styles.statLabel}>Magnitude 4.5+</div>
+          </div>
+        </div>
+
+        {earthquakeLoading && earthquakes.length === 0 && (
+          <div style={styles.statusMessage}>
+            Loading earthquake information from USGS...
+          </div>
+        )}
+
+        {earthquakeError && (
+          <div style={styles.errorMessage}>
+            {earthquakeError}
+          </div>
+        )}
+
+        {!earthquakeLoading && !earthquakeError && earthquakes.length === 0 && (
+          <div style={styles.statusMessage}>
+            No earthquakes reported in this feed during the past hour.
+          </div>
+        )}
+
+        {earthquakes.length > 0 && (
+          <div style={styles.eventList}>
+            {earthquakes.slice(0, 8).map((earthquake) => (
+              <button
+                key={earthquake.id}
+                onClick={() => flyToEarthquake(earthquake)}
+                style={styles.eventItem}
+              >
+                <span
+                  style={{
+                    ...styles.magnitudeBadge,
+                    background: getMagnitudeColor(earthquake.magnitude).toCssColorString(),
+                  }}
+                >
+                  {earthquake.magnitude?.toFixed(1) ?? 'N/A'}
+                </span>
+
+                <span style={styles.eventText}>
+                  <span style={styles.eventPlace}>{earthquake.place}</span>
+                  <span style={styles.eventDetails}>
+                    Depth {earthquake.depth} km · {new Date(earthquake.time).toLocaleTimeString()}
+                  </span>
+                </span>
+
+                <span style={styles.eventArrow}>›</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={styles.feedFooter}>
+          <span>
+            Feed generated:{' '}
+            {feedGeneratedAt
+              ? new Date(feedGeneratedAt).toLocaleTimeString()
+              : 'Waiting for data'}
+          </span>
+          <span>
+            Checked:{' '}
+            {lastFetchedAt
+              ? new Date(lastFetchedAt).toLocaleTimeString()
+              : 'Not yet'}
+          </span>
+        </div>
+
+        <div style={styles.feedSource}>
+          Data: USGS Earthquake Hazards Program · Refresh every 60 seconds
+        </div>
       </section>
 
       <div style={styles.zoomControls}>
@@ -508,6 +815,156 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 8,
     color: '#80e0a0',
     fontSize: 13,
+  },
+  earthquakePanel: {
+    position: 'absolute',
+    left: 20,
+    bottom: 20,
+    zIndex: 15,
+    width: 'min(365px, calc(100vw - 40px))',
+    maxHeight: '55vh',
+    overflowY: 'auto',
+    padding: 14,
+    borderRadius: 12,
+    background: 'rgba(8,14,27,0.96)',
+    border: '1px solid #344967',
+    boxShadow: '0 8px 25px #0008',
+  },
+  panelHeading: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  panelTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 14,
+    fontWeight: 700,
+  },
+  liveDot: {
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    background: '#ef4444',
+    boxShadow: '0 0 9px #ef4444',
+  },
+  panelSubtitle: {
+    marginTop: 5,
+    color: '#91a7c4',
+    fontSize: 11,
+  },
+  layerButton: {
+    padding: '7px 10px',
+    background: '#1c3554',
+    color: 'white',
+    border: '1px solid #466080',
+    borderRadius: 7,
+    cursor: 'pointer',
+    fontSize: 11,
+  },
+  statsRow: {
+    display: 'flex',
+    gap: 8,
+    marginTop: 12,
+  },
+  statBox: {
+    flex: 1,
+    padding: 10,
+    background: '#13243a',
+    borderRadius: 8,
+  },
+  statNumber: {
+    fontSize: 21,
+    fontWeight: 700,
+    color: '#f8fafc',
+  },
+  statLabel: {
+    marginTop: 3,
+    fontSize: 10,
+    color: '#9fb1cc',
+  },
+  statusMessage: {
+    padding: 12,
+    marginTop: 10,
+    background: '#13243a',
+    borderRadius: 8,
+    color: '#cbd5e1',
+    fontSize: 12,
+  },
+  errorMessage: {
+    padding: 10,
+    marginTop: 10,
+    background: '#451d26',
+    borderRadius: 8,
+    color: '#fecaca',
+    fontSize: 11,
+  },
+  eventList: {
+    marginTop: 10,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 5,
+  },
+  eventItem: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    padding: 9,
+    border: '1px solid #263c58',
+    borderRadius: 8,
+    background: '#101d30',
+    color: 'white',
+    cursor: 'pointer',
+    textAlign: 'left',
+  },
+  magnitudeBadge: {
+    minWidth: 38,
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    color: '#101827',
+    fontWeight: 800,
+    fontSize: 12,
+  },
+  eventText: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+  },
+  eventPlace: {
+    fontSize: 11,
+    fontWeight: 600,
+    lineHeight: 1.3,
+  },
+  eventDetails: {
+    color: '#91a7c4',
+    fontSize: 10,
+  },
+  eventArrow: {
+    color: '#9fb1cc',
+    fontSize: 23,
+  },
+  feedFooter: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 12,
+    color: '#91a7c4',
+    fontSize: 9,
+  },
+  feedSource: {
+    marginTop: 7,
+    color: '#91a7c4',
+    fontSize: 9,
+    lineHeight: 1.4,
   },
   zoomControls: {
     position: 'absolute',
