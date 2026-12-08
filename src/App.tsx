@@ -145,6 +145,14 @@ type WeatherCurrent = {
   wind_direction_10m: number
 }
 
+type WeatherLocation = {
+  id: string
+  name: string
+  country: string
+  latitude: number
+  longitude: number
+}
+
 type WeatherPoint = {
   id: string
   name: string
@@ -178,7 +186,7 @@ const WEATHER_REFRESH_INTERVAL = 600000
 const ALERT_MAGNITUDE = 5
 
 // 50 named monitoring locations distributed across all inhabited continents.
-const WEATHER_LOCATIONS = [
+const WEATHER_LOCATIONS: WeatherLocation[] = [
   { id: 'chennai', name: 'Chennai', country: 'India', latitude: 13.0827, longitude: 80.2707 },
   { id: 'tiruchirappalli', name: 'Tiruchirappalli', country: 'India', latitude: 10.7905, longitude: 78.7047 },
   { id: 'new-delhi', name: 'New Delhi', country: 'India', latitude: 28.6139, longitude: 77.209 },
@@ -2767,20 +2775,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 25,
     cursor: 'pointer',
   },
-  weatherTitle: {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  fontSize: 14,
-  fontWeight: 700,
-},
-weatherDot: {
-  width: 9,
-  height: 9,
-  borderRadius: '50%',
-  background: '#38bdf8',
-  boxShadow: '0 0 8px #38bdf8',
-},
 }
 
 export default App
