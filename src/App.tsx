@@ -1,4 +1,4 @@
-
+import WeatherMonitoring from './WeatherMonitoring'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   UrlTemplateImageryProvider,
@@ -1613,6 +1613,7 @@ function App() {
                 <br />The model's reported time is shown when you select a weather marker.
               </div>
             </section>
+            <WeatherMonitoring viewerRef={viewerRef} />
 
             {/* EARTHQUAKES */}
             <section style={styles.panel}>
