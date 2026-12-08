@@ -1246,8 +1246,18 @@ function App() {
     }
   }
 
-  const zoomIn = () =>
-    viewerRef.current?.cesiumElement?.camera.zoomIn(1000000)
+  const zoomIn = () => {
+    const camera = viewerRef.current?.cesiumElement?.camera
+    if (!camera) return
+
+    const currentHeight = camera.positionCartographic.height
+
+    // Avoid zooming inside the globe, which can make the Earth appear dark.
+    if (currentHeight <= 20000) return
+
+    const zoomAmount = Math.min(250000, currentHeight * 0.35)
+    camera.zoomIn(zoomAmount)
+  }
 
   const zoomOut = () =>
     viewerRef.current?.cesiumElement?.camera.zoomOut(1000000)
