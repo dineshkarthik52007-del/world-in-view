@@ -6,6 +6,8 @@ on:
     branches:
       - main
   workflow_dispatch:
+  schedule:
+    - cron: '*/15 * * * *'
 
 permissions:
   contents: read
@@ -22,6 +24,54 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download official tsunami feeds
+        run: |
+          mkdir -p public/tsunami
+
+          python - <<'PY'
+          import json
+          import urllib.request
+          from datetime import datetime, timezone
+
+          feeds = {
+              "ntwc": "https://www.tsunami.gov/events/xml/PAAQAtom.xml",
+              "ptwc": "https://www.tsunami.gov/events/xml/PHEBAtom.xml"
+          }
+
+          status = {
+              "lastChecked": datetime.now(timezone.utc).isoformat(),
+              "feeds": {}
+          }
+
+          for name, url in feeds.items():
+              try:
+                  request = urllib.request.Request(
+                      url,
+                      headers={"User-Agent": "WorldInView/1.0"}
+                  )
+
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      content = response.read()
+
+                  with open(f"public/tsunami/{name}.xml", "wb") as file:
+                      file.write(content)
+
+                  status["feeds"][name] = {
+                      "available": True
+                  }
+
+              except Exception as error:
+                  status["feeds"][name] = {
+                      "available": False,
+                      "error": str(error)
+                  }
+
+                  print(f"{name} feed unavailable: {error}")
+
+          with open("public/tsunami/status.json", "w") as file:
+              json.dump(status, file, indent=2)
+          PY
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
