@@ -1547,6 +1547,46 @@ function App() {
             style={styles.backdrop}
           />
 
+          {/* LEFT SIDEBAR: REMAINING MONITORING CATEGORIES */}
+          <aside style={styles.remainingSidebar}>
+            <div style={styles.dashboardHeader}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>Remaining Categories</h2>
+                <p style={styles.dashboardDescription}>
+                  Additional global monitoring systems
+                </p>
+              </div>
+            </div>
+
+            <div style={styles.remainingCategory}>
+              <span>🌊 Tsunami Monitoring</span>
+              <span style={styles.categoryReady}>Panel available</span>
+            </div>
+            <TsunamiMonitoring viewerRef={viewerRef} />
+
+            <div style={styles.remainingCategory}>
+              <span>🔥 Wildfire Monitoring</span>
+              <span style={styles.categoryComing}>Coming soon</span>
+            </div>
+            <div style={styles.remainingCategory}>
+              <span>🌊 Flood Monitoring</span>
+              <span style={styles.categoryComing}>Coming soon</span>
+            </div>
+            <div style={styles.remainingCategory}>
+              <span>🌪️ Natural Disaster Monitoring</span>
+              <span style={styles.categoryComing}>Coming soon</span>
+            </div>
+            <div style={styles.remainingCategory}>
+              <span>🛰️ Space & Satellite Monitoring</span>
+              <span style={styles.categoryComing}>Coming soon</span>
+            </div>
+            <div style={styles.remainingCategory}>
+              <span>☢️ Nuclear & Radiation Monitoring</span>
+              <span style={styles.categoryComing}>Coming soon</span>
+            </div>
+          </aside>
+
+          {/* RIGHT SIDE: EXISTING MONITORING DASHBOARD */}
           <aside style={styles.dashboard}>
             <div style={styles.dashboardHeader}>
               <div>
@@ -2175,7 +2215,6 @@ function App() {
               </div>
             </section>
             <CycloneMonitoring viewerRef={viewerRef} />
-            <TsunamiMonitoring viewerRef={viewerRef} />
           </aside>
         </>
       )}
@@ -2355,13 +2394,49 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'rgba(0,0,0,0.20)',
     cursor: 'default',
   },
+  remainingSidebar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    bottom: 0,
+    zIndex: 41,
+    width: 'min(340px, 30vw)',
+    boxSizing: 'border-box',
+    overflowY: 'auto',
+    padding: 16,
+    paddingTop: 18,
+    background: 'rgba(5,12,25,0.99)',
+    borderRight: '1px solid #344967',
+    boxShadow: '12px 0 35px #0009',
+  },
+  remainingCategory: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 7,
+    marginBottom: 10,
+    padding: 13,
+    borderRadius: 9,
+    background: '#101d30',
+    border: '1px solid #344967',
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: 600,
+  },
+  categoryReady: {
+    color: '#4ade80',
+    fontSize: 11,
+  },
+  categoryComing: {
+    color: '#fbbf24',
+    fontSize: 11,
+  },
   dashboard: {
     position: 'absolute',
     top: 0,
     right: 0,
     bottom: 0,
     zIndex: 40,
-    width: 'min(440px, 94vw)',
+    width: 'min(440px, 38vw)',
     boxSizing: 'border-box',
     overflowY: 'auto',
     padding: 16,
