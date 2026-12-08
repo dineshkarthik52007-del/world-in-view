@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   UrlTemplateImageryProvider,
@@ -112,6 +111,26 @@ type ActivityFeed = {
   events: VolcanicActivity[]
 }
 
+type USGSVolcanoAlert = {
+  obs_fullname: string
+  obs_abbr: string
+  volcano_name: string
+  vnum: string
+  notice_type_cd: string
+  notice_identifier: string
+  sent_utc: string
+  sent_unixtime: number
+  color_code: string
+  alert_level: string
+  notice_url: string
+  notice_data: string
+}
+
+type USGSAlertWithLocation = USGSVolcanoAlert & {
+  latitude: number | null
+  longitude: number | null
+}
+
 const EARTHQUAKE_FEED =
   'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson'
 
@@ -120,9 +139,13 @@ const VOLCANO_FEED = '/world-in-view/data/volcanoes.geojson'
 const ACTIVITY_FEED =
   '/world-in-view/data/volcanic_activity.xml'
 
+const USGS_VOLCANO_ALERT_FEED =
+  '/world-in-view/data/current_volcano_alerts.json'
+
 const REFRESH_INTERVAL = 60000
 const VOLCANO_REFRESH_INTERVAL = 86400000
 const ACTIVITY_REFRESH_INTERVAL = 21600000
+const USGS_ALERT_REFRESH_INTERVAL = 300000
 const ALERT_MAGNITUDE = 5.0
 
 const continents: LocationResult[] = [
@@ -180,6 +203,29 @@ function readVolcanoProperty(
   return null
 }
 
+function normalizeVolcanoName(name: string) {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+}
+
+function getAlertColor(colorCode: string) {
+  switch (colorCode.toUpperCase()) {
+    case 'RED':
+      return Color.RED
+    case 'ORANGE':
+      return Color.ORANGE
+    case 'YELLOW':
+      return Color.YELLOW
+    case 'GREEN':
+      return Color.LIME
+    default:
+      return Color.GRAY
+  }
+}
+
 function parseVolcanicActivity(xml: string): ActivityFeed {
   const xmlDocument = new DOMParser().parseFromString(xml, 'application/xml')
 
@@ -233,10 +279,7 @@ function parseVolcanicActivity(xml: string): ActivityFeed {
       .replace(/\s+/g, ' ')
       .trim()
 
-    const sourceMatch = description.match(
-      /Sources?:\s*(.*)$/i,
-    )
-
+    const sourceMatch = description.match(/Sources?:\s*(.*)$/i)
     const source = sourceMatch?.[1]?.trim() || 'Source not specified'
 
     const descriptionWithoutSource = sourceMatch
@@ -244,7 +287,6 @@ function parseVolcanicActivity(xml: string): ActivityFeed {
       : description
 
     const identity = title.match(/^(.*?)\s*\((.*?)\)\s*-/)
-
     const name = identity?.[1]?.trim() || title
     const country = identity?.[2]?.trim() || 'Country not specified'
 
@@ -256,7 +298,6 @@ function parseVolcanicActivity(xml: string): ActivityFeed {
           : 'Other report'
 
     const periodMatch = title.match(/Report for (.*?) -/)
-
     const rawPublished = item.querySelector('pubDate')?.textContent?.trim()
     const parsedPublished = rawPublished ? Date.parse(rawPublished) : NaN
 
@@ -265,9 +306,7 @@ function parseVolcanicActivity(xml: string): ActivityFeed {
       item.querySelector('link')?.textContent?.trim() ||
       'https://volcano.si.edu/reports_weekly.cfm'
 
-    const id = link.includes('#')
-      ? link.split('#').pop()!
-      : link
+    const id = link.includes('#') ? link.split('#').pop()! : link
 
     return [{
       id,
@@ -342,6 +381,14 @@ function App() {
   const [showActivity, setShowActivity] = useState(true)
   const [selectedActivity, setSelectedActivity] =
     useState<VolcanicActivity | null>(null)
+
+  const [volcanoAlerts, setVolcanoAlerts] = useState<USGSAlertWithLocation[]>([])
+  const [volcanoAlertLoading, setVolcanoAlertLoading] = useState(true)
+  const [volcanoAlertError, setVolcanoAlertError] = useState('')
+  const [volcanoAlertFetchedAt, setVolcanoAlertFetchedAt] = useState<number | null>(null)
+  const [showVolcanoAlerts, setShowVolcanoAlerts] = useState(true)
+  const [selectedVolcanoAlert, setSelectedVolcanoAlert] =
+    useState<USGSAlertWithLocation | null>(null)
 
   const imageryProvider = useMemo(
     () =>
@@ -566,6 +613,88 @@ function App() {
     }
   }, [])
 
+  // USGS current elevated volcano alerts.
+  useEffect(() => {
+    let active = true
+    let isFetching = false
+
+    const loadVolcanoAlerts = async () => {
+      if (isFetching) return
+      isFetching = true
+
+      if (active) setVolcanoAlertLoading(true)
+
+      try {
+        const response = await fetch(USGS_VOLCANO_ALERT_FEED, {
+          cache: 'no-store',
+        })
+
+        if (!response.ok) {
+          throw new Error('USGS volcano alert service unavailable.')
+        }
+
+        const data = await response.json()
+
+        if (!Array.isArray(data)) {
+          throw new Error('Invalid USGS volcano alert data.')
+        }
+
+        if (!active) return
+
+        const alerts: USGSVolcanoAlert[] = data.filter((item: unknown) => {
+          if (!item || typeof item !== 'object') return false
+
+          const record = item as Record<string, unknown>
+
+          return (
+            typeof record.volcano_name === 'string' &&
+            typeof record.alert_level === 'string' &&
+            typeof record.color_code === 'string' &&
+            typeof record.notice_url === 'string'
+          )
+        })
+
+        const locatedAlerts: USGSAlertWithLocation[] = alerts.map((alert) => {
+          const matchingVolcano = volcanoes.find(
+            (volcano) =>
+              normalizeVolcanoName(volcano.name) ===
+              normalizeVolcanoName(alert.volcano_name),
+          )
+
+          return {
+            ...alert,
+            latitude: matchingVolcano?.latitude ?? null,
+            longitude: matchingVolcano?.longitude ?? null,
+          }
+        })
+
+        setVolcanoAlerts(locatedAlerts)
+        setVolcanoAlertFetchedAt(Date.now())
+        setVolcanoAlertError('')
+      } catch {
+        if (active) {
+          setVolcanoAlertError(
+            'Unable to retrieve current USGS volcano alerts. Retrying automatically.',
+          )
+        }
+      } finally {
+        isFetching = false
+        if (active) setVolcanoAlertLoading(false)
+      }
+    }
+
+    loadVolcanoAlerts()
+    const interval = window.setInterval(
+      loadVolcanoAlerts,
+      USGS_ALERT_REFRESH_INTERVAL,
+    )
+
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [volcanoes])
+
   // Smithsonian / USGS weekly volcanic activity reports.
   useEffect(() => {
     let active = true
@@ -675,6 +804,31 @@ function App() {
 
     viewer.camera.flyTo({
       destination: Cartesian3.fromDegrees(activity.longitude, activity.latitude, 450000),
+      duration: 2.5,
+    })
+  }
+
+  const flyToVolcanoAlert = (alert: USGSAlertWithLocation) => {
+    setSelectedVolcanoAlert(alert)
+    setShowVolcanoAlerts(true)
+
+    const viewer = viewerRef.current?.cesiumElement
+
+    if (!viewer) return
+
+    if (alert.latitude === null || alert.longitude === null) {
+      setMessage(
+        `No matching Smithsonian map coordinates found for ${alert.volcano_name}. The alert remains available in the panel.`,
+      )
+      return
+    }
+
+    viewer.camera.flyTo({
+      destination: Cartesian3.fromDegrees(
+        alert.longitude,
+        alert.latitude,
+        450000,
+      ),
       duration: 2.5,
     })
   }
@@ -796,6 +950,12 @@ function App() {
   const continuingActivityCount =
     activityFeed?.events.filter((event) => event.category === 'Continuing eruptive activity').length || 0
 
+  const orangeAlertCount =
+    volcanoAlerts.filter((alert) => alert.color_code.toUpperCase() === 'ORANGE').length
+
+  const yellowAlertCount =
+    volcanoAlerts.filter((alert) => alert.color_code.toUpperCase() === 'YELLOW').length
+
   return (
     <main style={styles.app}>
       <Viewer
@@ -883,6 +1043,31 @@ function App() {
               outlineWidth: 1,
             }}
           />
+        ))}
+
+        {showVolcanoAlerts && volcanoAlerts.map((alert) => (
+          alert.latitude !== null && alert.longitude !== null && (
+            <Entity
+              key={`usgs-alert-${alert.notice_identifier}`}
+              name={`${alert.volcano_name} - ${alert.alert_level}`}
+              description={`
+                <h3>${alert.volcano_name}</h3>
+                <p><b>Alert level:</b> ${alert.alert_level}</p>
+                <p><b>Alert colour:</b> ${alert.color_code}</p>
+                <p><b>Observatory:</b> ${alert.obs_fullname}</p>
+                <p><b>Notice issued:</b> ${alert.sent_utc} UTC</p>
+                <p><a href="${alert.notice_url}" target="_blank" rel="noopener noreferrer">Open official USGS notice</a></p>
+                <p><i>Current elevated alert from USGS monitored volcanoes. Coverage is not global.</i></p>
+              `}
+              position={Cartesian3.fromDegrees(alert.longitude, alert.latitude)}
+              point={{
+                pixelSize: 19,
+                color: getAlertColor(alert.color_code),
+                outlineColor: Color.WHITE,
+                outlineWidth: 2,
+              }}
+            />
+          )
         ))}
       </Viewer>
 
@@ -1111,8 +1296,171 @@ function App() {
           <br />Catalogue locations do not indicate current eruptions.
         </div>
       </section>
+            {/* CURRENT USGS VOLCANO ALERTS PANEL */}
+      <section style={styles.usgsAlertPanel}>
+        <div style={styles.panelHeading}>
+          <div>
+            <div style={styles.usgsAlertTitle}>
+              <span style={styles.usgsAlertDot} />
+              CURRENT VOLCANO ALERTS
+            </div>
+            <div style={styles.panelSubtitle}>USGS · Elevated monitored volcanoes</div>
+          </div>
+          <button
+            onClick={() => setShowVolcanoAlerts((value) => !value)}
+            style={styles.layerButton}
+          >
+            {showVolcanoAlerts ? 'Hide layer' : 'Show layer'}
+          </button>
+        </div>
 
-      {/* NEW VOLCANIC ACTIVITY PANEL */}
+        <div style={styles.statsRow}>
+          <div style={styles.statBox}>
+            <div style={styles.statNumber}>{volcanoAlerts.length}</div>
+            <div style={styles.statLabel}>Elevated alerts</div>
+          </div>
+          <div style={styles.statBox}>
+            <div style={{ ...styles.statNumber, color: '#fb923c' }}>
+              {orangeAlertCount}
+            </div>
+            <div style={styles.statLabel}>Orange</div>
+          </div>
+          <div style={styles.statBox}>
+            <div style={{ ...styles.statNumber, color: '#facc15' }}>
+              {yellowAlertCount}
+            </div>
+            <div style={styles.statLabel}>Yellow</div>
+          </div>
+        </div>
+
+        {volcanoAlertLoading && volcanoAlerts.length === 0 && (
+          <div style={styles.statusMessage}>
+            Loading current USGS volcano alerts...
+          </div>
+        )}
+
+        {volcanoAlertError && (
+          <div style={styles.errorMessage}>{volcanoAlertError}</div>
+        )}
+
+        {!volcanoAlertLoading &&
+          !volcanoAlertError &&
+          volcanoAlerts.length === 0 && (
+            <div style={styles.statusMessage}>
+              The USGS feed currently reports no elevated volcano alerts.
+              This does not mean every volcano worldwide is at normal status.
+            </div>
+          )}
+
+        {selectedVolcanoAlert && (
+          <div style={styles.selectedUSGSAlert}>
+            <div style={styles.alertHeading}>
+              <span>SELECTED USGS ALERT</span>
+              <button
+                onClick={() => setSelectedVolcanoAlert(null)}
+                style={styles.dismissButton}
+              >
+                ×
+              </button>
+            </div>
+
+            <strong>{selectedVolcanoAlert.volcano_name}</strong>
+
+            <div style={styles.usgsAlertDetails}>
+              Alert level: {selectedVolcanoAlert.alert_level}
+            </div>
+            <div style={styles.usgsAlertDetails}>
+              Alert colour: {selectedVolcanoAlert.color_code}
+            </div>
+            <div style={styles.usgsAlertDetails}>
+              Observatory: {selectedVolcanoAlert.obs_fullname}
+            </div>
+            <div style={styles.usgsAlertDetails}>
+              Notice issued: {selectedVolcanoAlert.sent_utc} UTC
+            </div>
+
+            {selectedVolcanoAlert.latitude === null && (
+              <div style={styles.usgsAlertDetails}>
+                Map coordinates were not matched in the Smithsonian catalogue.
+              </div>
+            )}
+
+            <a
+              href={selectedVolcanoAlert.notice_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={styles.sourceLink}
+            >
+              Open official USGS notice ↗
+            </a>
+          </div>
+        )}
+
+        {volcanoAlerts.length > 0 && (
+          <div style={styles.eventList}>
+            {volcanoAlerts.map((alert) => (
+              <button
+                key={alert.notice_identifier}
+                onClick={() => flyToVolcanoAlert(alert)}
+                style={styles.eventItem}
+              >
+                <span
+                  style={{
+                    ...styles.usgsAlertBadge,
+                    background: getAlertColor(alert.color_code).toCssColorString(),
+                    color:
+                      alert.color_code.toUpperCase() === 'YELLOW'
+                        ? '#111827'
+                        : '#ffffff',
+                  }}
+                >
+                  {alert.color_code}
+                </span>
+
+                <span style={styles.eventText}>
+                  <span style={styles.eventPlace}>{alert.volcano_name}</span>
+                  <span style={styles.eventDetails}>
+                    {alert.alert_level}
+                  </span>
+                  <span style={styles.eventDetails}>
+                    {alert.obs_fullname}
+                  </span>
+                  <span style={styles.eventDetails}>
+                    Notice: {new Date(alert.sent_unixtime * 1000).toLocaleDateString()}
+                  </span>
+                </span>
+
+                <span style={styles.eventArrow}>›</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={styles.feedFooter}>
+          <span>
+            Data checked:{' '}
+            {volcanoAlertFetchedAt
+              ? new Date(volcanoAlertFetchedAt).toLocaleString()
+              : 'Waiting for data'}
+          </span>
+        </div>
+
+        <div style={styles.feedSource}>
+          Source: USGS Volcano Notification Service
+          <br />
+          Data file: GitHub Actions · Scheduled every 15 minutes
+          <br />
+          Website checks the downloaded file every 5 minutes.
+          <br />
+          Coverage: USGS monitored volcanoes in the United States and selected territories.
+          <br />
+          This is an elevated-alert feed, not a worldwide volcano-status feed.
+          <br />
+          Scheduled updates can be delayed by GitHub Actions or the source.
+        </div>
+      </section>
+
+      {/* WEEKLY VOLCANIC ACTIVITY PANEL */}
       <section style={styles.activityPanel}>
         <div style={styles.panelHeading}>
           <div>
@@ -1120,32 +1468,48 @@ function App() {
               <span style={styles.activityDot} />
               REPORTED VOLCANIC ACTIVITY
             </div>
-            <div style={styles.panelSubtitle}>Smithsonian / USGS · Weekly reports</div>
+            <div style={styles.panelSubtitle}>
+              Smithsonian / USGS · Weekly reports
+            </div>
           </div>
-          <button onClick={() => setShowActivity((value) => !value)} style={styles.layerButton}>
+          <button
+            onClick={() => setShowActivity((value) => !value)}
+            style={styles.layerButton}
+          >
             {showActivity ? 'Hide layer' : 'Show layer'}
           </button>
         </div>
 
         <div style={styles.statsRow}>
           <div style={styles.statBox}>
-            <div style={styles.statNumber}>{activityFeed?.events.length ?? 0}</div>
+            <div style={styles.statNumber}>
+              {activityFeed?.events.length ?? 0}
+            </div>
             <div style={styles.statLabel}>Activity reports</div>
           </div>
           <div style={styles.statBox}>
-            <div style={{ ...styles.statNumber, color: '#fb923c' }}>{newActivityCount}</div>
+            <div style={{ ...styles.statNumber, color: '#fb923c' }}>
+              {newActivityCount}
+            </div>
             <div style={styles.statLabel}>New eruptive activity</div>
           </div>
           <div style={styles.statBox}>
-            <div style={{ ...styles.statNumber, color: '#fbbf24' }}>{continuingActivityCount}</div>
+            <div style={{ ...styles.statNumber, color: '#fbbf24' }}>
+              {continuingActivityCount}
+            </div>
             <div style={styles.statLabel}>Continuing activity</div>
           </div>
         </div>
 
         {activityLoading && !activityFeed && (
-          <div style={styles.statusMessage}>Loading official volcanic activity reports...</div>
+          <div style={styles.statusMessage}>
+            Loading official volcanic activity reports...
+          </div>
         )}
-        {activityError && <div style={styles.errorMessage}>{activityError}</div>}
+
+        {activityError && (
+          <div style={styles.errorMessage}>{activityError}</div>
+        )}
 
         {activityFeed && (
           <>
@@ -1153,13 +1517,32 @@ function App() {
               <div style={styles.selectedActivity}>
                 <div style={styles.alertHeading}>
                   <span>SELECTED REPORT</span>
-                  <button onClick={() => setSelectedActivity(null)} style={styles.dismissButton}>×</button>
+                  <button
+                    onClick={() => setSelectedActivity(null)}
+                    style={styles.dismissButton}
+                  >
+                    ×
+                  </button>
                 </div>
-                <strong>{selectedActivity.name} · {selectedActivity.country}</strong>
-                <div style={styles.eventDetails}>{selectedActivity.category}</div>
-                <p style={styles.activityDescription}>{selectedActivity.description}</p>
-                <div style={styles.eventDetails}>Reporting source: {selectedActivity.source}</div>
-                <a href={selectedActivity.link} target="_blank" rel="noopener noreferrer" style={styles.sourceLink}>
+
+                <strong>
+                  {selectedActivity.name} · {selectedActivity.country}
+                </strong>
+                <div style={styles.eventDetails}>
+                  {selectedActivity.category}
+                </div>
+                <p style={styles.activityDescription}>
+                  {selectedActivity.description}
+                </p>
+                <div style={styles.eventDetails}>
+                  Reporting source: {selectedActivity.source}
+                </div>
+                <a
+                  href={selectedActivity.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={styles.sourceLink}
+                >
                   Open official report ↗
                 </a>
               </div>
@@ -1172,17 +1555,30 @@ function App() {
                   onClick={() => flyToActivity(activity)}
                   style={styles.eventItem}
                 >
-                  <span style={{
-                    ...styles.activityBadge,
-                    background: activity.category === 'New eruptive activity' ? '#9a3412' : '#78350f',
-                  }}>
+                  <span
+                    style={{
+                      ...styles.activityBadge,
+                      background:
+                        activity.category === 'New eruptive activity'
+                          ? '#9a3412'
+                          : '#78350f',
+                    }}
+                  >
                     ▲
                   </span>
+
                   <span style={styles.eventText}>
-                    <span style={styles.eventPlace}>{activity.name} · {activity.country}</span>
-                    <span style={styles.eventDetails}>{activity.category}</span>
-                    <span style={styles.eventDetails}>Report period: {activity.reportPeriod}</span>
+                    <span style={styles.eventPlace}>
+                      {activity.name} · {activity.country}
+                    </span>
+                    <span style={styles.eventDetails}>
+                      {activity.category}
+                    </span>
+                    <span style={styles.eventDetails}>
+                      Report period: {activity.reportPeriod}
+                    </span>
                   </span>
+
                   <span style={styles.eventArrow}>›</span>
                 </button>
               ))}
@@ -1190,23 +1586,32 @@ function App() {
 
             <div style={styles.feedFooter}>
               <span>
-                Report published: {activityFeed.publishedAt
+                Report published:{' '}
+                {activityFeed.publishedAt
                   ? new Date(activityFeed.publishedAt).toLocaleString()
                   : 'Not available'}
               </span>
             </div>
+
             <div style={styles.feedFooter}>
-              <span>Data retrieved: {new Date(activityFeed.retrievedAt).toLocaleString()}</span>
+              <span>
+                Data retrieved:{' '}
+                {new Date(activityFeed.retrievedAt).toLocaleString()}
+              </span>
             </div>
           </>
         )}
 
         <div style={styles.feedSource}>
           Source: Smithsonian Global Volcanism Program / USGS
-          <br />Source report updated weekly, by 2300 UTC Thursday.
-          <br />This is a weekly report, not a real-time sensor feed.
-          <br />The report is not a comprehensive list of all global eruptions.
-          <br />The website checks for report updates every 6 hours.
+          <br />
+          Source report updated weekly, by 2300 UTC Thursday.
+          <br />
+          This is a weekly report, not a real-time sensor feed.
+          <br />
+          The report is not a comprehensive list of all global eruptions.
+          <br />
+          The website checks for report updates every 6 hours.
         </div>
       </section>
 
@@ -1276,7 +1681,13 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 600,
     cursor: 'pointer',
   },
-  clearButton: { background: 'transparent', color: 'white', border: 'none', cursor: 'pointer', fontSize: 22 },
+  clearButton: {
+    background: 'transparent',
+    color: 'white',
+    border: 'none',
+    cursor: 'pointer',
+    fontSize: 22,
+  },
   suggestions: {
     marginTop: 5,
     background: '#101d30',
@@ -1300,9 +1711,18 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
     textAlign: 'left',
   },
-  resultText: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
+  resultText: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+    minWidth: 0,
+  },
   details: { color: '#8da6c5', fontSize: 11 },
-  locationType: { color: '#8da6c5', fontSize: 12, whiteSpace: 'nowrap' },
+  locationType: {
+    color: '#8da6c5',
+    fontSize: 12,
+    whiteSpace: 'nowrap',
+  },
   message: {
     marginTop: 6,
     padding: 12,
@@ -1313,8 +1733,20 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 12,
   },
   spinner: { color: '#60a5fa', fontSize: 17 },
-  attribution: { marginTop: 5, color: '#cbd5e1', fontSize: 10, textAlign: 'right', textShadow: '0 1px 3px #000' },
-  selected: { padding: 10, background: '#101d30', borderRadius: 8, color: '#80e0a0', fontSize: 13 },
+  attribution: {
+    marginTop: 5,
+    color: '#cbd5e1',
+    fontSize: 10,
+    textAlign: 'right',
+    textShadow: '0 1px 3px #000',
+  },
+  selected: {
+    padding: 10,
+    background: '#101d30',
+    borderRadius: 8,
+    color: '#80e0a0',
+    fontSize: 13,
+  },
   earthquakePanel: {
     position: 'absolute',
     left: 20,
@@ -1343,6 +1775,20 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #344967',
     boxShadow: '0 8px 25px #0008',
   },
+  usgsAlertPanel: {
+    position: 'absolute',
+    left: 405,
+    bottom: 20,
+    zIndex: 16,
+    width: 'min(365px, calc(100vw - 425px))',
+    maxHeight: '48vh',
+    overflowY: 'auto',
+    padding: 14,
+    borderRadius: 12,
+    background: 'rgba(8,14,27,0.97)',
+    border: '1px solid #9a6b27',
+    boxShadow: '0 8px 25px #0008',
+  },
   activityPanel: {
     position: 'absolute',
     right: 20,
@@ -1357,49 +1803,335 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #8a4b25',
     boxShadow: '0 8px 25px #0008',
   },
-  panelHeading: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  panelTitle: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700 },
-  liveDot: { width: 9, height: 9, borderRadius: '50%', background: '#ef4444', boxShadow: '0 0 9px #ef4444' },
-  volcanoTitle: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700 },
-  volcanoDot: { width: 9, height: 9, borderRadius: '50%', background: '#fb7135', boxShadow: '0 0 9px #fb7135' },
-  activityTitle: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700 },
-  activityDot: { width: 9, height: 9, borderRadius: '50%', background: '#fb923c', boxShadow: '0 0 9px #fb923c' },
+  panelHeading: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  panelTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 14,
+    fontWeight: 700,
+  },
+  liveDot: {
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    background: '#ef4444',
+    boxShadow: '0 0 9px #ef4444',
+  },
+  volcanoTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 14,
+    fontWeight: 700,
+  },
+  volcanoDot: {
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    background: '#fb7135',
+    boxShadow: '0 0 9px #fb7135',
+  },
+  usgsAlertTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 13,
+    fontWeight: 700,
+  },
+  usgsAlertDot: {
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    background: '#facc15',
+    boxShadow: '0 0 9px #facc15',
+  },
+  activityTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 13,
+    fontWeight: 700,
+  },
+  activityDot: {
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    background: '#fb923c',
+    boxShadow: '0 0 9px #fb923c',
+  },
   panelSubtitle: { marginTop: 5, color: '#91a7c4', fontSize: 11 },
-  layerButton: { padding: '7px 10px', background: '#1c3554', color: 'white', border: '1px solid #466080', borderRadius: 7, cursor: 'pointer', fontSize: 11 },
+  layerButton: {
+    padding: '7px 10px',
+    background: '#1c3554',
+    color: 'white',
+    border: '1px solid #466080',
+    borderRadius: 7,
+    cursor: 'pointer',
+    fontSize: 11,
+  },
   statsRow: { display: 'flex', gap: 8, marginTop: 12 },
-  statBox: { flex: 1, minWidth: 0, padding: 10, background: '#13243a', borderRadius: 8 },
+  statBox: {
+    flex: 1,
+    minWidth: 0,
+    padding: 10,
+    background: '#13243a',
+    borderRadius: 8,
+  },
   statNumber: { fontSize: 21, fontWeight: 700, color: '#f8fafc' },
   statLabel: { marginTop: 3, fontSize: 10, color: '#9fb1cc' },
-  volcanoCount: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, background: '#13243a', borderRadius: 8 },
-  notificationRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10, padding: 10, background: '#13243a', border: '1px solid #344967', borderRadius: 8 },
-  notificationText: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11 },
-  notificationButton: { padding: '7px 11px', background: '#2563eb', color: 'white', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' },
-  enabledLabel: { color: '#86efac', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' },
-  alertBanner: { marginTop: 10, padding: 11, background: '#481d26', border: '1px solid #ef4444', borderRadius: 9 },
-  alertHeading: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, color: '#fecaca', fontSize: 11, fontWeight: 800 },
-  dismissButton: { background: 'transparent', color: '#fecaca', border: 'none', cursor: 'pointer', fontSize: 20 },
-  alertMagnitude: { marginTop: 8, fontSize: 26, fontWeight: 800, color: '#ffffff' },
-  alertPlace: { marginTop: 4, color: '#ffffff', fontSize: 12, fontWeight: 600 },
+  volcanoCount: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    padding: 10,
+    background: '#13243a',
+    borderRadius: 8,
+  },
+  notificationRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 10,
+    padding: 10,
+    background: '#13243a',
+    border: '1px solid #344967',
+    borderRadius: 8,
+  },
+  notificationText: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+    fontSize: 11,
+  },
+  notificationButton: {
+    padding: '7px 11px',
+    background: '#2563eb',
+    color: 'white',
+    border: 'none',
+    borderRadius: 7,
+    cursor: 'pointer',
+    fontSize: 11,
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  enabledLabel: {
+    color: '#86efac',
+    fontSize: 11,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  },
+  alertBanner: {
+    marginTop: 10,
+    padding: 11,
+    background: '#481d26',
+    border: '1px solid #ef4444',
+    borderRadius: 9,
+  },
+  alertHeading: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    color: '#fecaca',
+    fontSize: 11,
+    fontWeight: 800,
+  },
+  dismissButton: {
+    background: 'transparent',
+    color: '#fecaca',
+    border: 'none',
+    cursor: 'pointer',
+    fontSize: 20,
+  },
+  alertMagnitude: {
+    marginTop: 8,
+    fontSize: 26,
+    fontWeight: 800,
+    color: '#ffffff',
+  },
+  alertPlace: {
+    marginTop: 4,
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: 600,
+  },
   alertTime: { marginTop: 5, color: '#fecaca', fontSize: 10 },
-  alertViewButton: { marginTop: 10, padding: '8px 12px', background: '#b91c1c', color: 'white', border: '1px solid #f87171', borderRadius: 7, cursor: 'pointer', fontSize: 11, fontWeight: 700 },
-  statusMessage: { padding: 12, marginTop: 10, background: '#13243a', borderRadius: 8, color: '#cbd5e1', fontSize: 12 },
-  errorMessage: { padding: 10, marginTop: 10, background: '#451d26', borderRadius: 8, color: '#fecaca', fontSize: 11 },
-  eventList: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 5 },
-  eventItem: { width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: 9, border: '1px solid #263c58', borderRadius: 8, background: '#101d30', color: 'white', cursor: 'pointer', textAlign: 'left' },
-  magnitudeBadge: { minWidth: 38, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, color: '#101827', fontWeight: 800, fontSize: 12 },
-  volcanoBadge: { minWidth: 38, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, background: '#78350f', color: '#fed7aa', fontWeight: 800, fontSize: 17 },
-  activityBadge: { minWidth: 38, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, color: '#fed7aa', fontWeight: 800, fontSize: 17 },
-  eventText: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 },
+  alertViewButton: {
+    marginTop: 10,
+    padding: '8px 12px',
+    background: '#b91c1c',
+    color: 'white',
+    border: '1px solid #f87171',
+    borderRadius: 7,
+    cursor: 'pointer',
+    fontSize: 11,
+    fontWeight: 700,
+  },
+  statusMessage: {
+    padding: 12,
+    marginTop: 10,
+    background: '#13243a',
+    borderRadius: 8,
+    color: '#cbd5e1',
+    fontSize: 12,
+  },
+  errorMessage: {
+    padding: 10,
+    marginTop: 10,
+    background: '#451d26',
+    borderRadius: 8,
+    color: '#fecaca',
+    fontSize: 11,
+  },
+  eventList: {
+    marginTop: 10,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 5,
+  },
+  eventItem: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    padding: 9,
+    border: '1px solid #263c58',
+    borderRadius: 8,
+    background: '#101d30',
+    color: 'white',
+    cursor: 'pointer',
+    textAlign: 'left',
+  },
+  magnitudeBadge: {
+    minWidth: 38,
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    color: '#101827',
+    fontWeight: 800,
+    fontSize: 12,
+  },
+  volcanoBadge: {
+    minWidth: 38,
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    background: '#78350f',
+    color: '#fed7aa',
+    fontWeight: 800,
+    fontSize: 17,
+  },
+  activityBadge: {
+    minWidth: 38,
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    color: '#fed7aa',
+    fontWeight: 800,
+    fontSize: 17,
+  },
+  usgsAlertBadge: {
+    minWidth: 55,
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    fontWeight: 800,
+    fontSize: 10,
+  },
+  eventText: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+  },
   eventPlace: { fontSize: 11, fontWeight: 600, lineHeight: 1.3 },
   eventDetails: { color: '#91a7c4', fontSize: 10, lineHeight: 1.5 },
   eventArrow: { color: '#9fb1cc', fontSize: 23 },
-  feedFooter: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 5, marginTop: 12, color: '#91a7c4', fontSize: 9 },
-  feedSource: { marginTop: 7, color: '#91a7c4', fontSize: 9, lineHeight: 1.5 },
-  selectedActivity: { marginTop: 10, padding: 10, background: '#30251d', border: '1px solid #8a4b25', borderRadius: 8, fontSize: 11, lineHeight: 1.5 },
-  activityDescription: { color: '#e2e8f0', fontSize: 11, lineHeight: 1.5 },
-  sourceLink: { display: 'inline-block', marginTop: 8, color: '#93c5fd', fontSize: 11 },
-  zoomControls: { position: 'absolute', right: 25, bottom: 70, zIndex: 20, display: 'flex', flexDirection: 'column', gap: 10 },
-  zoomButton: { width: 48, height: 48, borderRadius: 10, border: '1px solid #45617f', background: '#13243a', color: 'white', fontSize: 28, cursor: 'pointer' },
+  feedFooter: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 12,
+    color: '#91a7c4',
+    fontSize: 9,
+  },
+  feedSource: {
+    marginTop: 7,
+    color: '#91a7c4',
+    fontSize: 9,
+    lineHeight: 1.5,
+  },
+  selectedActivity: {
+    marginTop: 10,
+    padding: 10,
+    background: '#30251d',
+    border: '1px solid #8a4b25',
+    borderRadius: 8,
+    fontSize: 11,
+    lineHeight: 1.5,
+  },
+  selectedUSGSAlert: {
+    marginTop: 10,
+    padding: 10,
+    background: '#302c1d',
+    border: '1px solid #9a6b27',
+    borderRadius: 8,
+    fontSize: 11,
+    lineHeight: 1.5,
+  },
+  usgsAlertDetails: {
+    marginTop: 5,
+    color: '#cbd5e1',
+    fontSize: 10,
+  },
+  activityDescription: {
+    color: '#e2e8f0',
+    fontSize: 11,
+    lineHeight: 1.5,
+  },
+  sourceLink: {
+    display: 'inline-block',
+    marginTop: 8,
+    color: '#93c5fd',
+    fontSize: 11,
+  },
+  zoomControls: {
+    position: 'absolute',
+    right: 25,
+    bottom: 70,
+    zIndex: 20,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+  },
+  zoomButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+    border: '1px solid #45617f',
+    background: '#13243a',
+    color: 'white',
+    fontSize: 28,
+    cursor: 'pointer',
+  },
 }
 
 export default App
