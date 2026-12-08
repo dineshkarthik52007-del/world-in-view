@@ -76,10 +76,39 @@ type USGSFeed = {
   features?: USGSFeature[]
 }
 
+type Volcano = {
+  id: string
+  name: string
+  country: string
+  type: string
+  lastEruption: string
+  elevation: number | null
+  longitude: number
+  latitude: number
+}
+
+type VolcanoFeature = {
+  id?: string
+  geometry?: {
+    coordinates?: number[]
+  }
+  properties?: Record<string, unknown>
+}
+
+type VolcanoFeed = {
+  features?: VolcanoFeature[]
+  totalFeatures?: number
+  numberMatched?: number
+}
+
 const EARTHQUAKE_FEED =
   'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson'
 
+const VOLCANO_FEED =
+  'https://webservices.volcano.si.edu/geoserver/GVP-VOTW/ows?service=WFS&version=2.0.0&request=GetFeature&typeName=GVP-VOTW%3ASmithsonian_VOTW_Holocene_Volcanoes&outputFormat=application%2Fjson&count=2000'
+
 const REFRESH_INTERVAL = 60000
+const VOLCANO_REFRESH_INTERVAL = 86400000
 
 const continents: LocationResult[] = [
   { id: 'asia', name: 'Asia', type: 'Continent', lat: 34, lon: 100, details: 'Asia' },
@@ -119,6 +148,23 @@ function getMagnitudeSize(magnitude: number | null) {
   return Math.max(7, Math.min(24, 7 + magnitude * 2.5))
 }
 
+function readVolcanoProperty(
+  properties: Record<string, unknown>,
+  names: string[],
+): unknown {
+  for (const name of names) {
+    const match = Object.keys(properties).find(
+      (key) => key.toLowerCase() === name.toLowerCase(),
+    )
+
+    if (match && properties[match] !== null && properties[match] !== undefined) {
+      return properties[match]
+    }
+  }
+
+  return null
+}
+
 function App() {
   const viewerRef = useRef<any>(null)
   const lastRequestTime = useRef(0)
@@ -138,6 +184,12 @@ function App() {
   const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null)
   const [showEarthquakes, setShowEarthquakes] = useState(true)
 
+  const [volcanoes, setVolcanoes] = useState<Volcano[]>([])
+  const [volcanoLoading, setVolcanoLoading] = useState(true)
+  const [volcanoError, setVolcanoError] = useState('')
+  const [volcanoFetchedAt, setVolcanoFetchedAt] = useState<number | null>(null)
+  const [showVolcanoes, setShowVolcanoes] = useState(false)
+
   const imageryProvider = useMemo(
     () =>
       new UrlTemplateImageryProvider({
@@ -148,19 +200,16 @@ function App() {
     [],
   )
 
-  // Fetch real earthquake information from the USGS feed.
+  // Fetch real earthquake information from USGS.
   useEffect(() => {
     let active = true
     let isFetching = false
 
     const loadEarthquakes = async () => {
       if (isFetching) return
-
       isFetching = true
 
-      if (active) {
-        setEarthquakeLoading(true)
-      }
+      if (active) setEarthquakeLoading(true)
 
       try {
         const response = await fetch(EARTHQUAKE_FEED, {
@@ -222,18 +271,143 @@ function App() {
         }
       } finally {
         isFetching = false
-
-        if (active) {
-          setEarthquakeLoading(false)
-        }
+        if (active) setEarthquakeLoading(false)
       }
     }
 
     loadEarthquakes()
 
+    const interval = window.setInterval(loadEarthquakes, REFRESH_INTERVAL)
+
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [])
+
+  // Fetch the Smithsonian global Holocene volcano catalogue.
+  // This is a catalogue of volcano locations, not a live eruption feed.
+  useEffect(() => {
+    let active = true
+    let isFetching = false
+
+    const loadVolcanoes = async () => {
+      if (isFetching) return
+      isFetching = true
+
+      if (active) setVolcanoLoading(true)
+
+      try {
+        const response = await fetch(VOLCANO_FEED, {
+          cache: 'no-store',
+        })
+
+        if (!response.ok) {
+          throw new Error('Smithsonian volcano service is unavailable.')
+        }
+
+        const data = (await response.json()) as VolcanoFeed
+
+        if (!active) return
+
+        if (!Array.isArray(data.features)) {
+          throw new Error('Invalid volcano data received.')
+        }
+
+        const records: Volcano[] = data.features.flatMap((feature, index) => {
+          const coordinates = feature.geometry?.coordinates
+          const properties = feature.properties || {}
+
+          if (!coordinates || coordinates.length < 2) return []
+
+          const longitude = Number(coordinates[0])
+          const latitude = Number(coordinates[1])
+
+          if (
+            !Number.isFinite(longitude) ||
+            !Number.isFinite(latitude) ||
+            Math.abs(latitude) > 90 ||
+            Math.abs(longitude) > 180
+          ) {
+            return []
+          }
+
+          const name = String(
+            readVolcanoProperty(properties, ['Volcano_Name', 'name']) ||
+            'Unnamed volcano',
+          )
+
+          const country = String(
+            readVolcanoProperty(properties, ['Country', 'country']) ||
+            'Country not listed',
+          )
+
+          const type = String(
+            readVolcanoProperty(properties, [
+              'Primary_Volcano_Type',
+              'Volcano_Type',
+              'primary_volcano_type',
+            ]) || 'Not specified',
+          )
+
+          const lastEruption = String(
+            readVolcanoProperty(properties, [
+              'Last_Eruption_Year',
+              'Last_Known_Eruption',
+              'last_eruption_year',
+            ]) ?? 'Not available',
+          )
+
+          const rawElevation = readVolcanoProperty(properties, [
+            'Elevation',
+            'Elevation_m',
+            'elevation',
+          ])
+
+          const elevation =
+            rawElevation !== null && Number.isFinite(Number(rawElevation))
+              ? Number(rawElevation)
+              : null
+
+          const rawId = readVolcanoProperty(properties, [
+            'Volcano_Number',
+            'volcano_number',
+          ])
+
+          return [{
+            id: String(rawId ?? feature.id ?? `${name}-${index}`),
+            name,
+            country,
+            type,
+            lastEruption,
+            elevation,
+            longitude,
+            latitude,
+          }]
+        })
+
+        records.sort((a, b) => a.name.localeCompare(b.name))
+
+        setVolcanoes(records)
+        setVolcanoFetchedAt(Date.now())
+        setVolcanoError('')
+      } catch {
+        if (active) {
+          setVolcanoError(
+            'Unable to retrieve the Smithsonian volcano catalogue. Retrying automatically.',
+          )
+        }
+      } finally {
+        isFetching = false
+        if (active) setVolcanoLoading(false)
+      }
+    }
+
+    loadVolcanoes()
+
     const interval = window.setInterval(
-      loadEarthquakes,
-      REFRESH_INTERVAL,
+      loadVolcanoes,
+      VOLCANO_REFRESH_INTERVAL,
     )
 
     return () => {
@@ -283,7 +457,6 @@ function App() {
 
   const flyToEarthquake = (earthquake: Earthquake) => {
     const viewer = viewerRef.current?.cesiumElement
-
     if (!viewer) return
 
     viewer.camera.flyTo({
@@ -291,6 +464,20 @@ function App() {
         earthquake.longitude,
         earthquake.latitude,
         500000,
+      ),
+      duration: 2.5,
+    })
+  }
+
+  const flyToVolcano = (volcano: Volcano) => {
+    const viewer = viewerRef.current?.cesiumElement
+    if (!viewer) return
+
+    viewer.camera.flyTo({
+      destination: Cartesian3.fromDegrees(
+        volcano.longitude,
+        volcano.latitude,
+        450000,
       ),
       duration: 2.5,
     })
@@ -488,6 +675,34 @@ function App() {
               />
             )
           })}
+
+        {showVolcanoes &&
+          volcanoes.map((volcano) => (
+            <Entity
+              key={`volcano-${volcano.id}`}
+              name={volcano.name}
+              description={`
+                <h3>${volcano.name}</h3>
+                <p><b>Country:</b> ${volcano.country}</p>
+                <p><b>Volcano type:</b> ${volcano.type}</p>
+                <p><b>Last known eruption:</b> ${volcano.lastEruption}</p>
+                <p><b>Elevation:</b> ${volcano.elevation !== null ? `${volcano.elevation} m` : 'Not available'}</p>
+                <p><b>Coordinates:</b> ${volcano.latitude.toFixed(4)}, ${volcano.longitude.toFixed(4)}</p>
+                <p><i>Catalogue record only. This does not indicate an ongoing eruption.</i></p>
+                <p><a href="https://volcano.si.edu/" target="_blank" rel="noopener noreferrer">Smithsonian Global Volcanism Program</a></p>
+              `}
+              position={Cartesian3.fromDegrees(
+                volcano.longitude,
+                volcano.latitude,
+              )}
+              point={{
+                pixelSize: 9,
+                color: Color.ORANGERED,
+                outlineColor: Color.WHITE,
+                outlineWidth: 1,
+              }}
+            />
+          ))}
       </Viewer>
 
       <header style={styles.header}>
@@ -508,9 +723,7 @@ function App() {
               setMessage('')
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                searchLocations()
-              }
+              if (event.key === 'Enter') searchLocations()
             }}
             placeholder="Search country, state, district, city..."
             style={styles.input}
@@ -545,7 +758,6 @@ function App() {
                     <span style={styles.details}>{location.details}</span>
                   )}
                 </span>
-
                 <span style={styles.locationType}>{location.type}</span>
               </button>
             ))}
@@ -575,9 +787,7 @@ function App() {
               <span style={styles.liveDot} />
               LIVE EARTHQUAKES
             </div>
-            <div style={styles.panelSubtitle}>
-              USGS · Past 60 minutes
-            </div>
+            <div style={styles.panelSubtitle}>USGS · Past 60 minutes</div>
           </div>
 
           <button
@@ -609,9 +819,7 @@ function App() {
         )}
 
         {earthquakeError && (
-          <div style={styles.errorMessage}>
-            {earthquakeError}
-          </div>
+          <div style={styles.errorMessage}>{earthquakeError}</div>
         )}
 
         {!earthquakeLoading && !earthquakeError && earthquakes.length === 0 && (
@@ -667,6 +875,85 @@ function App() {
 
         <div style={styles.feedSource}>
           Data: USGS Earthquake Hazards Program · Refresh every 60 seconds
+        </div>
+      </section>
+
+      <section style={styles.volcanoPanel}>
+        <div style={styles.panelHeading}>
+          <div>
+            <div style={styles.volcanoTitle}>
+              <span style={styles.volcanoDot} />
+              GLOBAL VOLCANOES
+            </div>
+            <div style={styles.panelSubtitle}>
+              Smithsonian · Holocene volcano catalogue
+            </div>
+          </div>
+
+          <button
+            onClick={() => setShowVolcanoes((value) => !value)}
+            style={styles.layerButton}
+          >
+            {showVolcanoes ? 'Hide layer' : 'Show layer'}
+          </button>
+        </div>
+
+        <div style={styles.volcanoCount}>
+          <span style={styles.statNumber}>{volcanoes.length}</span>
+          <span style={styles.statLabel}>Catalogue volcano locations</span>
+        </div>
+
+        {volcanoLoading && volcanoes.length === 0 && (
+          <div style={styles.statusMessage}>
+            Loading global volcano catalogue...
+          </div>
+        )}
+
+        {volcanoError && (
+          <div style={styles.errorMessage}>{volcanoError}</div>
+        )}
+
+        {!volcanoLoading && !volcanoError && volcanoes.length === 0 && (
+          <div style={styles.statusMessage}>
+            No volcano records were returned by the data source.
+          </div>
+        )}
+
+        {volcanoes.length > 0 && (
+          <div style={styles.eventList}>
+            {volcanoes.slice(0, 8).map((volcano) => (
+              <button
+                key={volcano.id}
+                onClick={() => {
+                  setShowVolcanoes(true)
+                  flyToVolcano(volcano)
+                }}
+                style={styles.eventItem}
+              >
+                <span style={styles.volcanoBadge}>▲</span>
+                <span style={styles.eventText}>
+                  <span style={styles.eventPlace}>{volcano.name}</span>
+                  <span style={styles.eventDetails}>{volcano.country}</span>
+                </span>
+                <span style={styles.eventArrow}>›</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={styles.feedFooter}>
+          <span>
+            Catalogue checked:{' '}
+            {volcanoFetchedAt
+              ? new Date(volcanoFetchedAt).toLocaleString()
+              : 'Waiting for data'}
+          </span>
+        </div>
+
+        <div style={styles.feedSource}>
+          Data: Smithsonian Global Volcanism Program · Refresh every 24 hours
+          <br />
+          Catalogue locations do not indicate current eruptions.
         </div>
       </section>
 
@@ -822,7 +1109,21 @@ const styles: Record<string, React.CSSProperties> = {
     bottom: 20,
     zIndex: 15,
     width: 'min(365px, calc(100vw - 40px))',
-    maxHeight: '55vh',
+    maxHeight: '42vh',
+    overflowY: 'auto',
+    padding: 14,
+    borderRadius: 12,
+    background: 'rgba(8,14,27,0.96)',
+    border: '1px solid #344967',
+    boxShadow: '0 8px 25px #0008',
+  },
+  volcanoPanel: {
+    position: 'absolute',
+    right: 20,
+    top: 105,
+    zIndex: 15,
+    width: 'min(340px, calc(100vw - 40px))',
+    maxHeight: '48vh',
     overflowY: 'auto',
     padding: 14,
     borderRadius: 12,
@@ -849,6 +1150,20 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '50%',
     background: '#ef4444',
     boxShadow: '0 0 9px #ef4444',
+  },
+  volcanoTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 14,
+    fontWeight: 700,
+  },
+  volcanoDot: {
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    background: '#fb7135',
+    boxShadow: '0 0 9px #fb7135',
   },
   panelSubtitle: {
     marginTop: 5,
@@ -884,6 +1199,15 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 3,
     fontSize: 10,
     color: '#9fb1cc',
+  },
+  volcanoCount: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    padding: 10,
+    background: '#13243a',
+    borderRadius: 8,
   },
   statusMessage: {
     padding: 12,
@@ -930,6 +1254,18 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#101827',
     fontWeight: 800,
     fontSize: 12,
+  },
+  volcanoBadge: {
+    minWidth: 38,
+    height: 38,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    background: '#78350f',
+    color: '#fed7aa',
+    fontWeight: 800,
+    fontSize: 17,
   },
   eventText: {
     flex: 1,
