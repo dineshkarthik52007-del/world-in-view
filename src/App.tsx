@@ -1,4 +1,3 @@
-import WeatherMonitoring from './WeatherMonitoring'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   UrlTemplateImageryProvider,
@@ -149,6 +148,7 @@ type WeatherCurrent = {
 type WeatherPoint = {
   id: string
   name: string
+  country: string
   latitude: number
   longitude: number
   current: WeatherCurrent
@@ -177,15 +177,59 @@ const USGS_ALERT_REFRESH_INTERVAL = 300000
 const WEATHER_REFRESH_INTERVAL = 600000
 const ALERT_MAGNITUDE = 5
 
-// Six latitude bands and twelve longitude bands: 72 global sample locations.
-const WEATHER_GRID = [
-  -75, -45, -15, 15, 45, 75,
-].flatMap((latitude) =>
-  Array.from({ length: 12 }, (_, index) => ({
-    latitude,
-    longitude: -165 + index * 30,
-  })),
-)
+// 50 named monitoring locations distributed across all inhabited continents.
+const WEATHER_LOCATIONS = [
+  { id: 'chennai', name: 'Chennai', country: 'India', latitude: 13.0827, longitude: 80.2707 },
+  { id: 'tiruchirappalli', name: 'Tiruchirappalli', country: 'India', latitude: 10.7905, longitude: 78.7047 },
+  { id: 'new-delhi', name: 'New Delhi', country: 'India', latitude: 28.6139, longitude: 77.209 },
+  { id: 'mumbai', name: 'Mumbai', country: 'India', latitude: 19.076, longitude: 72.8777 },
+  { id: 'kolkata', name: 'Kolkata', country: 'India', latitude: 22.5726, longitude: 88.3639 },
+  { id: 'bengaluru', name: 'Bengaluru', country: 'India', latitude: 12.9716, longitude: 77.5946 },
+  { id: 'hyderabad', name: 'Hyderabad', country: 'India', latitude: 17.385, longitude: 78.4867 },
+  { id: 'jaipur', name: 'Jaipur', country: 'India', latitude: 26.9124, longitude: 75.7873 },
+  { id: 'dhaka', name: 'Dhaka', country: 'Bangladesh', latitude: 23.8103, longitude: 90.4125 },
+  { id: 'karachi', name: 'Karachi', country: 'Pakistan', latitude: 24.8607, longitude: 67.0011 },
+  { id: 'kathmandu', name: 'Kathmandu', country: 'Nepal', latitude: 27.7172, longitude: 85.324 },
+  { id: 'colombo', name: 'Colombo', country: 'Sri Lanka', latitude: 6.9271, longitude: 79.8612 },
+  { id: 'bangkok', name: 'Bangkok', country: 'Thailand', latitude: 13.7563, longitude: 100.5018 },
+  { id: 'singapore', name: 'Singapore', country: 'Singapore', latitude: 1.3521, longitude: 103.8198 },
+  { id: 'jakarta', name: 'Jakarta', country: 'Indonesia', latitude: -6.2088, longitude: 106.8456 },
+  { id: 'kuala-lumpur', name: 'Kuala Lumpur', country: 'Malaysia', latitude: 3.139, longitude: 101.6869 },
+  { id: 'manila', name: 'Manila', country: 'Philippines', latitude: 14.5995, longitude: 120.9842 },
+  { id: 'hanoi', name: 'Hanoi', country: 'Vietnam', latitude: 21.0278, longitude: 105.8342 },
+  { id: 'beijing', name: 'Beijing', country: 'China', latitude: 39.9042, longitude: 116.4074 },
+  { id: 'tokyo', name: 'Tokyo', country: 'Japan', latitude: 35.6762, longitude: 139.6503 },
+  { id: 'seoul', name: 'Seoul', country: 'South Korea', latitude: 37.5665, longitude: 126.978 },
+  { id: 'riyadh', name: 'Riyadh', country: 'Saudi Arabia', latitude: 24.7136, longitude: 46.6753 },
+  { id: 'dubai', name: 'Dubai', country: 'UAE', latitude: 25.2048, longitude: 55.2708 },
+  { id: 'tehran', name: 'Tehran', country: 'Iran', latitude: 35.6892, longitude: 51.389 },
+  { id: 'istanbul', name: 'Istanbul', country: 'Turkey', latitude: 41.0082, longitude: 28.9784 },
+  { id: 'cairo', name: 'Cairo', country: 'Egypt', latitude: 30.0444, longitude: 31.2357 },
+  { id: 'nairobi', name: 'Nairobi', country: 'Kenya', latitude: -1.2921, longitude: 36.8219 },
+  { id: 'addis-ababa', name: 'Addis Ababa', country: 'Ethiopia', latitude: 8.9806, longitude: 38.7578 },
+  { id: 'lagos', name: 'Lagos', country: 'Nigeria', latitude: 6.5244, longitude: 3.3792 },
+  { id: 'cape-town', name: 'Cape Town', country: 'South Africa', latitude: -33.9249, longitude: 18.4241 },
+  { id: 'london', name: 'London', country: 'United Kingdom', latitude: 51.5072, longitude: -0.1276 },
+  { id: 'paris', name: 'Paris', country: 'France', latitude: 48.8566, longitude: 2.3522 },
+  { id: 'berlin', name: 'Berlin', country: 'Germany', latitude: 52.52, longitude: 13.405 },
+  { id: 'madrid', name: 'Madrid', country: 'Spain', latitude: 40.4168, longitude: -3.7038 },
+  { id: 'rome', name: 'Rome', country: 'Italy', latitude: 41.9028, longitude: 12.4964 },
+  { id: 'amsterdam', name: 'Amsterdam', country: 'Netherlands', latitude: 52.3676, longitude: 4.9041 },
+  { id: 'moscow', name: 'Moscow', country: 'Russia', latitude: 55.7558, longitude: 37.6173 },
+  { id: 'reykjavik', name: 'Reykjavik', country: 'Iceland', latitude: 64.1466, longitude: -21.9426 },
+  { id: 'new-york', name: 'New York', country: 'USA', latitude: 40.7128, longitude: -74.006 },
+  { id: 'toronto', name: 'Toronto', country: 'Canada', latitude: 43.6532, longitude: -79.3832 },
+  { id: 'mexico-city', name: 'Mexico City', country: 'Mexico', latitude: 19.4326, longitude: -99.1332 },
+  { id: 'los-angeles', name: 'Los Angeles', country: 'USA', latitude: 34.0522, longitude: -118.2437 },
+  { id: 'vancouver', name: 'Vancouver', country: 'Canada', latitude: 49.2827, longitude: -123.1207 },
+  { id: 'sao-paulo', name: 'São Paulo', country: 'Brazil', latitude: -23.5505, longitude: -46.6333 },
+  { id: 'rio-de-janeiro', name: 'Rio de Janeiro', country: 'Brazil', latitude: -22.9068, longitude: -43.1729 },
+  { id: 'buenos-aires', name: 'Buenos Aires', country: 'Argentina', latitude: -34.6037, longitude: -58.3816 },
+  { id: 'santiago', name: 'Santiago', country: 'Chile', latitude: -33.4489, longitude: -70.6693 },
+  { id: 'lima', name: 'Lima', country: 'Peru', latitude: -12.0464, longitude: -77.0428 },
+  { id: 'sydney', name: 'Sydney', country: 'Australia', latitude: -33.8688, longitude: 151.2093 },
+  { id: 'auckland', name: 'Auckland', country: 'New Zealand', latitude: -36.8509, longitude: 174.7645 },
+] as const
 
 const continents: LocationResult[] = [
   { id: 'asia', name: 'Asia', type: 'Continent', lat: 34, lon: 100, details: 'Asia' },
@@ -494,50 +538,39 @@ function App() {
       if (active) setWeatherLoading(true)
 
       try {
-        const locations = WEATHER_GRID.map((point, index) => ({
-          id: `global-weather-${index}`,
-          name: `Global sample ${index + 1}`,
+        const locations = WEATHER_LOCATIONS.map((point) => ({
+          id: point.id,
+          name: point.name,
+          country: point.country,
           latitude: point.latitude,
           longitude: point.longitude,
           isSelected: false,
         }))
 
-        // Add the searched location as a separate point when it is not
-        // already close to one of the global sample coordinates.
+        // Keep exactly 50 monitoring points: a searched place replaces the
+        // geographically nearest city rather than adding a 51st request.
         if (selectedLocation) {
-          const alreadyCovered = locations.some(
-            (point) =>
-              Math.abs(point.latitude - selectedLocation.lat) < 0.5 &&
-              Math.abs(point.longitude - selectedLocation.lon) < 0.5,
+          const nearestIndex = locations.reduce(
+            (bestIndex, point, index, array) => {
+              const best = array[bestIndex]
+              const distance =
+                Math.abs(point.latitude - selectedLocation.lat) +
+                Math.abs(point.longitude - selectedLocation.lon)
+              const bestDistance =
+                Math.abs(best.latitude - selectedLocation.lat) +
+                Math.abs(best.longitude - selectedLocation.lon)
+              return distance < bestDistance ? index : bestIndex
+            },
+            0,
           )
-
-          if (!alreadyCovered) {
-            locations.unshift({
-              id: `selected-${selectedLocation.id}`,
-              name: selectedLocation.name,
-              latitude: selectedLocation.lat,
-              longitude: selectedLocation.lon,
-              isSelected: true,
-            })
-          } else {
-            const nearestIndex = locations.reduce(
-              (bestIndex, point, index, array) => {
-                const best = array[bestIndex]
-                const distance =
-                  Math.abs(point.latitude - selectedLocation.lat) +
-                  Math.abs(point.longitude - selectedLocation.lon)
-                const bestDistance =
-                  Math.abs(best.latitude - selectedLocation.lat) +
-                  Math.abs(best.longitude - selectedLocation.lon)
-                return distance < bestDistance ? index : bestIndex
-              },
-              0,
-            )
-            locations[nearestIndex] = {
-              ...locations[nearestIndex],
-              name: selectedLocation.name,
-              isSelected: true,
-            }
+          locations[nearestIndex] = {
+            ...locations[nearestIndex],
+            id: `selected-${selectedLocation.id}`,
+            name: selectedLocation.name,
+            country: selectedLocation.details || 'Searched location',
+            latitude: selectedLocation.lat,
+            longitude: selectedLocation.lon,
+            isSelected: true,
           }
         }
 
@@ -1242,7 +1275,7 @@ function App() {
   const visibleWeatherPoints = [
     ...weatherPoints.filter((point) => point.isSelected),
     ...weatherPoints.filter((point) => !point.isSelected),
-  ].slice(0, 8)
+  ].slice(0, 50)
 
   return (
     <main style={styles.app}>
@@ -1268,7 +1301,7 @@ function App() {
             key={point.id}
             name={`${point.name} weather`}
             description={`
-              <h3>${escapeHtml(point.name)} · Weather</h3>
+              <h3>${escapeHtml(point.name)} · ${escapeHtml(point.country)}</h3>
               <p><b>Temperature:</b> ${point.current.temperature_2m.toFixed(1)} °C</p>
               <p><b>Feels like:</b> ${point.current.apparent_temperature.toFixed(1)} °C</p>
               <p><b>Condition:</b> ${escapeHtml(getWeatherDescription(point.current.weather_code))}</p>
@@ -1519,7 +1552,7 @@ function App() {
                     WORLDWIDE WEATHER
                   </div>
                   <div style={styles.panelSubtitle}>
-                    Open-Meteo · Global model-based conditions
+                    Open-Meteo · 50 named global cities
                   </div>
                 </div>
                 <button
@@ -1581,6 +1614,7 @@ function App() {
                         <span style={styles.eventPlace}>
                           {point.isSelected ? `📍 ${point.name}` : point.name}
                         </span>
+                        <span style={styles.eventDetails}>{point.country}</span>
                         <span style={styles.eventDetails}>
                           {getWeatherDescription(point.current.weather_code)}
                         </span>
@@ -1608,49 +1642,11 @@ function App() {
 
               <div style={styles.feedSource}>
                 Data: Open-Meteo · Current weather model data
-                <br />Markers show distributed global sample locations, not every coordinate on Earth.
+                <br />50 named monitoring cities across the world; this is not a complete global radar.
                 <br />Weather values are model-based and are not guaranteed to be direct weather-station observations.
                 <br />The model's reported time is shown when you select a weather marker.
               </div>
             </section>
-            <WeatherMonitoring viewerRef={viewerRef} />
-            {/* WORLDWIDE WEATHER */}
-<section style={styles.panel}>
-  <div style={styles.weatherTitle}>
-    <span style={styles.weatherDot}></span>
-    WORLDWIDE WEATHER
-  </div>
-
-  <button
-    style={styles.layerButton}
-    onClick={() => setShowWeather(!showWeather)}
-  >
-    {showWeather ? 'Hide Weather Layer' : 'Show Weather Layer'}
-  </button>
-
-  <p style={styles.muted}>
-    {weatherLoading
-      ? 'Loading weather data...'
-      : `${weatherPoints.length} weather locations`}
-  </p>
-
-  {weatherError && <p style={styles.error}>{weatherError}</p>}
-
-  {weatherPoints.slice(0, 6).map((point) => (
-    <div key={point.id} style={styles.activityItem}>
-      <strong>{point.name}</strong>
-      <span>{point.current.temperature}°C</span>
-      <p style={styles.muted}>
-        {getWeatherDescription(point.current.weatherCode)}
-      </p>
-    </div>
-  ))}
-
-  <p style={styles.muted}>
-    Data: Open-Meteo · Current model-based weather
-  </p>
-</section>
-
             {/* EARTHQUAKES */}
             <section style={styles.panel}>
               <div style={styles.panelHeading}>
