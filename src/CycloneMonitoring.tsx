@@ -20,6 +20,27 @@ type Props = {
 const API =
   'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH'
 
+const getValue = (obj: any, ...keys: string[]) => {
+  if (!obj) return undefined
+
+  for (const key of keys) {
+    const actualKey = Object.keys(obj).find(
+      (k) => k.toLowerCase() === key.toLowerCase()
+    )
+
+    if (
+      actualKey &&
+      obj[actualKey] !== null &&
+      obj[actualKey] !== undefined &&
+      obj[actualKey] !== ''
+    ) {
+      return obj[actualKey]
+    }
+  }
+
+  return undefined
+}
+
 export default function CycloneMonitoring({ viewerRef }: Props) {
   const [events, setEvents] = useState<CycloneEvent[]>([])
   const [loading, setLoading] = useState(true)
@@ -56,10 +77,9 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
       const currentEvents: CycloneEvent[] = (data.features || [])
         .filter((feature: any) => {
           const p = feature.properties || {}
-          return (
-            p.iscurrent === true ||
-            String(p.iscurrent).toLowerCase() === 'true'
-          )
+          const current = getValue(p, 'iscurrent', 'is_current')
+
+          return String(current).toLowerCase() === 'true'
         })
         .map((feature: any) => {
           const p = feature.properties || {}
@@ -73,30 +93,81 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
             return null
           }
 
+          const longitude = Number(coordinates[0])
+          const latitude = Number(coordinates[1])
+
+          if (
+            !Number.isFinite(longitude) ||
+            !Number.isFinite(latitude) ||
+            longitude < -180 ||
+            longitude > 180 ||
+            latitude < -90 ||
+            latitude > 90
+          ) {
+            return null
+          }
+
+          const severityData =
+            getValue(p, 'severitydata', 'severityData') || {}
+
+          const severityText =
+            getValue(severityData, 'severitytext', 'text') ||
+            getValue(p, 'severitytext')
+
+          const severityValue =
+            getValue(severityData, 'severity', 'value') ??
+            getValue(p, 'severity')
+
+          const severityUnit =
+            getValue(severityData, 'severityunit', 'unit') ||
+            getValue(p, 'severityunit')
+
+          let severity = 'Not provided by GDACS'
+
+          if (severityText) {
+            severity = String(severityText)
+          } else if (severityValue !== undefined) {
+            severity = `${severityValue}${
+              severityUnit ? ` ${severityUnit}` : ''
+            }`
+          }
+
+          const country =
+            getValue(p, 'country', 'affectedcountries', 'location') ||
+            `Coordinates: ${latitude.toFixed(2)}°, ${longitude.toFixed(2)}°`
+
           return {
-            id: String(p.eventid || p.id || `${p.name}-${p.fromdate}`),
-            name: p.name || p.eventname || 'Unnamed tropical cyclone',
-            country: p.country || 'Location not specified',
-            alert: String(p.alertlevel || 'green').toLowerCase(),
-            severity: p.severitytext
-              ? `${p.severitytext} ${p.severityunit || ''}`
-              : 'Not specified',
-            date: p.fromdate || p.todate || '',
-            longitude: Number(coordinates[0]),
-            latitude: Number(coordinates[1]),
+            id: String(
+              getValue(p, 'eventid', 'id') ||
+              `${getValue(p, 'name', 'eventname')}-${getValue(p, 'fromdate')}`
+            ),
+            name:
+              getValue(p, 'name', 'eventname') ||
+              'Unnamed tropical cyclone',
+            country: String(country),
+            alert: String(
+              getValue(p, 'alertlevel') || 'green'
+            ).toLowerCase(),
+            severity,
+            date: String(
+              getValue(p, 'fromdate', 'todate') || 'Date unavailable'
+            ),
+            longitude,
+            latitude,
           }
         })
-        .filter((event: CycloneEvent | null): event is CycloneEvent =>
-          event !== null &&
-          Number.isFinite(event.longitude) &&
-          Number.isFinite(event.latitude)
+        .filter(
+          (event: CycloneEvent | null): event is CycloneEvent =>
+            event !== null
         )
 
       setEvents(currentEvents)
       setLastUpdated(new Date().toLocaleString())
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to load cyclone data'
+        err instanceof Error
+          ? err.message
+          : 'Unable to load cyclone data'
       )
     } finally {
       setLoading(false)
@@ -106,7 +177,10 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
   useEffect(() => {
     fetchCyclones()
 
-    const interval = window.setInterval(fetchCyclones, 10 * 60 * 1000)
+    const interval = window.setInterval(
+      fetchCyclones,
+      10 * 60 * 1000
+    )
 
     return () => window.clearInterval(interval)
   }, [])
@@ -121,7 +195,9 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
       String(entity.id).startsWith(prefix)
     )
 
-    existing.forEach((entity: any) => viewer.entities.remove(entity))
+    existing.forEach((entity: any) =>
+      viewer.entities.remove(entity)
+    )
 
     if (!visible) return
 
@@ -155,7 +231,6 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
           outlineWidth: 3,
           style: 2,
           pixelOffset: new Cartesian3(0, -20, 0),
-          distanceDisplayCondition: undefined,
         },
       })
     })
@@ -188,8 +263,13 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
     })
   }
 
-  const redCount = events.filter((e) => e.alert === 'red').length
-  const orangeCount = events.filter((e) => e.alert === 'orange').length
+  const redCount = events.filter(
+    (e) => e.alert === 'red'
+  ).length
+
+  const orangeCount = events.filter(
+    (e) => e.alert === 'orange'
+  ).length
 
   const panel: React.CSSProperties = {
     background: '#111c30',
@@ -208,6 +288,7 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
     borderRadius: '6px',
     cursor: 'pointer',
     marginRight: '8px',
+    marginBottom: '8px',
   }
 
   return (
@@ -223,11 +304,14 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
         marginBottom: '14px',
       }}>
         <div>
-          <strong style={{ fontSize: '22px' }}>{events.length}</strong>
+          <strong style={{ fontSize: '22px' }}>
+            {events.length}
+          </strong>
           <div style={{ fontSize: '12px', color: '#9ca3af' }}>
             Current cyclones
           </div>
         </div>
+
         <div>
           <strong style={{ fontSize: '22px', color: '#ef4444' }}>
             {redCount}
@@ -236,6 +320,7 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
             Red alerts
           </div>
         </div>
+
         <div>
           <strong style={{ fontSize: '22px', color: '#f59e0b' }}>
             {orangeCount}
@@ -246,8 +331,12 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
         </div>
       </div>
 
-      <button style={button} onClick={fetchCyclones}>
-        ↻ Refresh
+      <button
+        style={button}
+        onClick={fetchCyclones}
+        disabled={loading}
+      >
+        ↻ {loading ? 'Loading...' : 'Refresh'}
       </button>
 
       <button
@@ -257,8 +346,14 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
         {visible ? 'Hide map markers' : 'Show map markers'}
       </button>
 
-      <div style={{ fontSize: '12px', color: '#9ca3af', marginTop: '12px' }}>
-        {loading ? 'Loading cyclone data...' : `Last checked: ${lastUpdated}`}
+      <div style={{
+        fontSize: '12px',
+        color: '#9ca3af',
+        marginTop: '8px',
+      }}>
+        {loading
+          ? 'Loading cyclone data...'
+          : `Last checked: ${lastUpdated}`}
       </div>
 
       {error && (
@@ -273,7 +368,7 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
         </p>
       )}
 
-      <div style={{ maxHeight: '280px', overflowY: 'auto' }}>
+      <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
         {events.map((event) => (
           <div
             key={event.id}
@@ -294,17 +389,38 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
             }}
           >
             <strong>{event.name}</strong>
-            <div style={{ fontSize: '12px', color: '#cbd5e1' }}>
+
+            <div style={{
+              fontSize: '12px',
+              color: '#cbd5e1',
+              marginTop: '4px',
+            }}>
               {event.country} · {event.alert.toUpperCase()} alert
             </div>
-            <div style={{ fontSize: '12px', color: '#9ca3af' }}>
-              {event.severity}
+
+            <div style={{
+              fontSize: '12px',
+              color: '#9ca3af',
+              marginTop: '4px',
+            }}>
+              Severity: {event.severity}
             </div>
-            <div style={{ fontSize: '11px', color: '#9ca3af' }}>
-              {event.date}
+
+            <div style={{
+              fontSize: '11px',
+              color: '#9ca3af',
+              marginTop: '4px',
+            }}>
+              Event date: {event.date}
             </div>
-            <div style={{ fontSize: '11px', color: '#60a5fa' }}>
-              Click to locate on globe
+
+            <div style={{
+              fontSize: '11px',
+              color: '#60a5fa',
+              marginTop: '4px',
+            }}>
+              {event.latitude.toFixed(3)}°, {event.longitude.toFixed(3)}°
+              {' · Click to locate on globe'}
             </div>
           </div>
         ))}
@@ -317,8 +433,8 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
         marginTop: '14px',
       }}>
         Source: Global Disaster Alert and Coordination System (GDACS).
-        Updates every 10 minutes. GDACS alerts are informational and do
-        not replace official meteorological warnings.
+        Updates every 10 minutes. Severity is shown only when supplied
+        by GDACS. GDACS alerts do not replace official warnings.
       </p>
     </div>
   )
