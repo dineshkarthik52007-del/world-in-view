@@ -1,0 +1,38 @@
+
+name: Update USGS Volcano Alerts
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-alerts:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download official USGS elevated volcano data
+        run: |
+          mkdir -p public/data
+          curl --fail --location --silent --show-error \
+            "https://volcanoes.usgs.gov/hans-public/api/volcano/getElevatedVolcanoes" \
+            --output public/data/current_volcano_alerts.json
+          jq empty public/data/current_volcano_alerts.json
+
+      - name: Commit updated alert data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/current_volcano_alerts.json
+          if git diff --cached --quiet; then
+            echo "No changes in USGS volcano alerts."
+          else
+            git commit -m "Update current USGS volcano alerts"
+            git push
+          fi
