@@ -1,0 +1,44 @@
+
+name: Update Global Volcanic Activity
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 */6 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  update-volcanic-activity:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download official Smithsonian volcanic activity feed
+        run: |
+          mkdir -p public/data
+
+          curl --fail --location --retry 3 \
+            "https://volcano.si.edu/news/WeeklyVolcanoRSS.xml" \
+            -o public/data/volcanic_activity.xml
+
+      - name: Validate volcanic activity feed
+        run: |
+          python -c "import xml.etree.ElementTree as ET; root=ET.parse('public/data/volcanic_activity.xml').getroot(); items=root.findall('.//item'); print('Volcanic activity reports:', len(items)); assert len(items) > 0, 'No activity reports found'"
+
+      - name: Commit updated volcanic activity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add public/data/volcanic_activity.xml
+
+          if git diff --cached --quiet; then
+            echo "No volcanic activity changes."
+          else
+            git commit -m "Update global volcanic activity feed"
+            git push
+          fi
