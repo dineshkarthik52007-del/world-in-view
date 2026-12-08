@@ -38,62 +38,13 @@ type PhotonFeature = {
 }
 
 const continents: LocationResult[] = [
-  {
-    id: 'asia',
-    name: 'Asia',
-    type: 'Continent',
-    lat: 34,
-    lon: 100,
-    details: 'Asia',
-  },
-  {
-    id: 'africa',
-    name: 'Africa',
-    type: 'Continent',
-    lat: 0,
-    lon: 20,
-    details: 'Africa',
-  },
-  {
-    id: 'europe',
-    name: 'Europe',
-    type: 'Continent',
-    lat: 52,
-    lon: 15,
-    details: 'Europe',
-  },
-  {
-    id: 'north-america',
-    name: 'North America',
-    type: 'Continent',
-    lat: 45,
-    lon: -100,
-    details: 'North America',
-  },
-  {
-    id: 'south-america',
-    name: 'South America',
-    type: 'Continent',
-    lat: -15,
-    lon: -60,
-    details: 'South America',
-  },
-  {
-    id: 'australia',
-    name: 'Australia',
-    type: 'Continent',
-    lat: -25,
-    lon: 135,
-    details: 'Australia',
-  },
-  {
-    id: 'antarctica',
-    name: 'Antarctica',
-    type: 'Continent',
-    lat: -82,
-    lon: 0,
-    details: 'Antarctica',
-  },
+  { id: 'asia', name: 'Asia', type: 'Continent', lat: 34, lon: 100, details: 'Asia' },
+  { id: 'africa', name: 'Africa', type: 'Continent', lat: 0, lon: 20, details: 'Africa' },
+  { id: 'europe', name: 'Europe', type: 'Continent', lat: 52, lon: 15, details: 'Europe' },
+  { id: 'north-america', name: 'North America', type: 'Continent', lat: 45, lon: -100, details: 'North America' },
+  { id: 'south-america', name: 'South America', type: 'Continent', lat: -15, lon: -60, details: 'South America' },
+  { id: 'australia', name: 'Australia', type: 'Continent', lat: -25, lon: 135, details: 'Australia' },
+  { id: 'antarctica', name: 'Antarctica', type: 'Continent', lat: -82, lon: 0, details: 'Antarctica' },
 ]
 
 function getLocationType(properties: NonNullable<PhotonFeature['properties']>) {
@@ -190,7 +141,6 @@ function App() {
     }
 
     const cacheKey = query.toLowerCase()
-
     const cachedResults = requestCache.current.get(cacheKey)
 
     if (cachedResults) {
@@ -204,7 +154,6 @@ function App() {
       return
     }
 
-    // Keep requests at least one second apart in this browser.
     const now = Date.now()
     const wait = 1000 - (now - lastRequestTime.current)
 
@@ -243,16 +192,16 @@ function App() {
 
       const features: PhotonFeature[] = data.features || []
 
-      const locations: LocationResult[] = features
-        .map((feature, index) => {
+      const locations = features.flatMap(
+        (feature, index): LocationResult[] => {
           const properties = feature.properties || {}
           const coordinates = feature.geometry?.coordinates
 
-          if (!coordinates || !properties.name) return null
+          if (!coordinates || !properties.name) return []
 
           const [lon, lat] = coordinates
 
-          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return []
 
           const details = [
             properties.state,
@@ -260,23 +209,31 @@ function App() {
             properties.country,
           ]
             .filter(Boolean)
-            .filter((value, position, array) => array.indexOf(value) === position)
+            .filter(
+              (value, position, array) =>
+                array.indexOf(value) === position,
+            )
             .join(', ')
 
-          return {
+          const location: LocationResult = {
             id: `${properties.name}-${index}-${lat}-${lon}`,
             name: properties.name,
             type: getLocationType(properties),
             lat,
             lon,
-            extent: properties.extent,
+            ...(properties.extent
+              ? { extent: properties.extent }
+              : {}),
             details,
           }
-        })
-        .filter((item): item is LocationResult => item !== null)
+
+          return [location]
+        },
+      )
 
       requestCache.current.set(cacheKey, locations)
       setResults(locations)
+
       setMessage(
         locations.length
           ? `${locations.length} matching locations found`
@@ -402,9 +359,7 @@ function App() {
         </div>
 
         {selected && (
-          <p style={styles.selected}>
-            ✓ Selected: {selected}
-          </p>
+          <p style={styles.selected}>✓ Selected: {selected}</p>
         )}
       </section>
 
