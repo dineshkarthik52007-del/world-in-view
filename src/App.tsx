@@ -108,6 +108,7 @@ const VOLCANO_FEED = '/world-in-view/data/volcanoes.geojson'
 
 const REFRESH_INTERVAL = 60000
 const VOLCANO_REFRESH_INTERVAL = 86400000
+const ALERT_MAGNITUDE = 5.0
 
 const continents: LocationResult[] = [
   { id: 'asia', name: 'Asia', type: 'Continent', lat: 34, lon: 100, details: 'Asia' },
@@ -170,6 +171,10 @@ function App() {
   const requestCache = useRef(new Map<string, LocationResult[]>())
   const requestNumber = useRef(0)
 
+  // Tracks earthquakes already seen during this browser session.
+  const knownEarthquakeIds = useRef<Set<string>>(new Set())
+  const earthquakeFeedInitialized = useRef(false)
+
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<LocationResult[]>([])
   const [selected, setSelected] = useState('')
@@ -182,6 +187,16 @@ function App() {
   const [feedGeneratedAt, setFeedGeneratedAt] = useState<number | null>(null)
   const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null)
   const [showEarthquakes, setShowEarthquakes] = useState(true)
+
+  const [significantAlert, setSignificantAlert] = useState<Earthquake | null>(null)
+
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => {
+    return typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  })
 
   const [volcanoes, setVolcanoes] = useState<Volcano[]>([])
   const [volcanoLoading, setVolcanoLoading] = useState(true)
@@ -200,6 +215,7 @@ function App() {
   )
 
   // Fetch real earthquake information from USGS.
+  // Detect newly reported M5.0+ earthquakes after the first feed load.
   useEffect(() => {
     let active = true
     let isFetching = false
@@ -258,6 +274,53 @@ function App() {
           })
           .sort((a, b) => b.time - a.time)
 
+        // First successful feed load establishes the baseline.
+        // Existing earthquakes are not treated as newly detected alerts.
+        if (!earthquakeFeedInitialized.current) {
+          events.forEach((event) => {
+            knownEarthquakeIds.current.add(event.id)
+          })
+
+          earthquakeFeedInitialized.current = true
+        } else {
+          const newSignificantEvents = events.filter(
+            (event) =>
+              !knownEarthquakeIds.current.has(event.id) &&
+              (event.magnitude ?? 0) >= ALERT_MAGNITUDE,
+          )
+
+          // Remember all events so the same event cannot trigger again.
+          events.forEach((event) => {
+            knownEarthquakeIds.current.add(event.id)
+          })
+
+          // Alert for the newest newly reported significant earthquake.
+          if (newSignificantEvents.length > 0) {
+            const latestAlert = newSignificantEvents[0]
+
+            setSignificantAlert(latestAlert)
+
+            // Browser notification is sent only after the user grants permission.
+            if (
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              const notification = new Notification(
+                `M${latestAlert.magnitude?.toFixed(1)} Earthquake Reported`,
+                {
+                  body: `${latestAlert.place} · ${new Date(latestAlert.time).toLocaleString()}`,
+                  tag: `world-in-view-${latestAlert.id}`,
+                },
+              )
+
+              notification.onclick = () => {
+                window.focus()
+                notification.close()
+              }
+            }
+          }
+        }
+
         setEarthquakes(events)
         setFeedGeneratedAt(data.metadata?.generated || null)
         setLastFetchedAt(Date.now())
@@ -283,6 +346,21 @@ function App() {
       window.clearInterval(interval)
     }
   }, [])
+
+  // Request browser notification permission after a user clicks the button.
+  const enableNotifications = async () => {
+    if (!('Notification' in window)) {
+      setNotificationPermission('unsupported')
+      return
+    }
+
+    try {
+      const permission = await Notification.requestPermission()
+      setNotificationPermission(permission)
+    } catch {
+      setNotificationPermission('denied')
+    }
+  }
 
   // Fetch the Smithsonian global Holocene volcano catalogue.
   // This is a catalogue of volcano locations, not a live eruption feed.
@@ -811,6 +889,68 @@ function App() {
           </div>
         </div>
 
+        <div style={styles.notificationRow}>
+          <div style={styles.notificationText}>
+            <strong>Earthquake notifications</strong>
+            <span>
+              {notificationPermission === 'granted'
+                ? 'Browser notifications enabled'
+                : notificationPermission === 'denied'
+                  ? 'Notifications blocked in browser settings'
+                  : notificationPermission === 'unsupported'
+                    ? 'Notifications are not supported'
+                    : 'Enable alerts for newly reported M5.0+ earthquakes'}
+            </span>
+          </div>
+
+          {notificationPermission === 'default' && (
+            <button
+              onClick={enableNotifications}
+              style={styles.notificationButton}
+            >
+              Enable
+            </button>
+          )}
+
+          {notificationPermission === 'granted' && (
+            <span style={styles.enabledLabel}>Enabled ✓</span>
+          )}
+        </div>
+
+        {significantAlert && (
+          <div style={styles.alertBanner}>
+            <div style={styles.alertHeading}>
+              <span>⚠ SIGNIFICANT EARTHQUAKE ALERT</span>
+              <button
+                onClick={() => setSignificantAlert(null)}
+                style={styles.dismissButton}
+                aria-label="Dismiss earthquake alert"
+              >
+                ×
+              </button>
+            </div>
+
+            <div style={styles.alertMagnitude}>
+              M{significantAlert.magnitude?.toFixed(1)}
+            </div>
+
+            <div style={styles.alertPlace}>
+              {significantAlert.place}
+            </div>
+
+            <div style={styles.alertTime}>
+              Event time: {new Date(significantAlert.time).toLocaleString()}
+            </div>
+
+            <button
+              onClick={() => flyToEarthquake(significantAlert)}
+              style={styles.alertViewButton}
+            >
+              View on globe
+            </button>
+          </div>
+        )}
+
         {earthquakeLoading && earthquakes.length === 0 && (
           <div style={styles.statusMessage}>
             Loading earthquake information from USGS...
@@ -874,6 +1014,10 @@ function App() {
 
         <div style={styles.feedSource}>
           Data: USGS Earthquake Hazards Program · Refresh every 60 seconds
+          <br />
+          Significant alert threshold: Magnitude 5.0+
+          <br />
+          Alerts depend on USGS detection and publication delays.
         </div>
       </section>
 
@@ -1108,7 +1252,7 @@ const styles: Record<string, React.CSSProperties> = {
     bottom: 20,
     zIndex: 15,
     width: 'min(365px, calc(100vw - 40px))',
-    maxHeight: '42vh',
+    maxHeight: '55vh',
     overflowY: 'auto',
     padding: 14,
     borderRadius: 12,
@@ -1207,6 +1351,91 @@ const styles: Record<string, React.CSSProperties> = {
     padding: 10,
     background: '#13243a',
     borderRadius: 8,
+  },
+  notificationRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 10,
+    padding: 10,
+    background: '#13243a',
+    border: '1px solid #344967',
+    borderRadius: 8,
+  },
+  notificationText: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 4,
+    fontSize: 11,
+  },
+  notificationButton: {
+    padding: '7px 11px',
+    background: '#2563eb',
+    color: 'white',
+    border: 'none',
+    borderRadius: 7,
+    cursor: 'pointer',
+    fontSize: 11,
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+  },
+  enabledLabel: {
+    color: '#86efac',
+    fontSize: 11,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  },
+  alertBanner: {
+    marginTop: 10,
+    padding: 11,
+    background: '#481d26',
+    border: '1px solid #ef4444',
+    borderRadius: 9,
+  },
+  alertHeading: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    color: '#fecaca',
+    fontSize: 11,
+    fontWeight: 800,
+  },
+  dismissButton: {
+    background: 'transparent',
+    color: '#fecaca',
+    border: 'none',
+    cursor: 'pointer',
+    fontSize: 20,
+  },
+  alertMagnitude: {
+    marginTop: 8,
+    fontSize: 26,
+    fontWeight: 800,
+    color: '#ffffff',
+  },
+  alertPlace: {
+    marginTop: 4,
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: 600,
+  },
+  alertTime: {
+    marginTop: 5,
+    color: '#fecaca',
+    fontSize: 10,
+  },
+  alertViewButton: {
+    marginTop: 10,
+    padding: '8px 12px',
+    background: '#b91c1c',
+    color: 'white',
+    border: '1px solid #f87171',
+    borderRadius: 7,
+    cursor: 'pointer',
+    fontSize: 11,
+    fontWeight: 700,
   },
   statusMessage: {
     padding: 12,
