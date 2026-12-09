@@ -1,3 +1,4 @@
+import WildfireMonitoring from './WildfireMonitoring'
 import TsunamiMonitoring from './TsunamiMonitoring'
 import CycloneMonitoring from './CycloneMonitoring'
 import { useEffect, useMemo, useRef, useState } from 'react'
