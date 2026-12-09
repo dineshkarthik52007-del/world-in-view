@@ -481,6 +481,8 @@ function App() {
   const earthquakeFeedInitialized = useRef(false)
 
   const [dashboardOpen, setDashboardOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [mobileCategory, setMobileCategory] = useState('')
 
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<LocationResult[]>([])
@@ -1462,22 +1464,99 @@ function App() {
         ))}
       </Viewer>
 
+      <style>{`
+        .wiv-mobile-menu-toggle, .wiv-mobile-menu, .wiv-mobile-close-left { display: none; }
+        @media (max-width: 760px) {
+          .wiv-mobile-menu-toggle {
+            display: block; position: absolute; top: 14px; right: 14px; z-index: 60;
+            padding: 10px 13px; border: 1px solid #52749c; border-radius: 9px;
+            background: rgba(16,29,48,.98); color: #fff; font-size: 13px;
+            font-weight: 700; box-shadow: 0 5px 18px #0008;
+          }
+          .wiv-desktop-dashboard-toggle { display: none !important; }
+          .wiv-mobile-menu {
+            display: flex; position: absolute; inset: 0; z-index: 70; flex-direction: column;
+            gap: 9px; overflow-y: auto; padding: 76px 16px 20px;
+            box-sizing: border-box; background: rgba(5,12,25,.99);
+          }
+          .wiv-mobile-close-left { display: block; flex: 0 0 auto; }
+          .wiv-mobile-menu-heading { padding: 8px 4px 12px; font-size: 17px; font-weight: 700; }
+          .wiv-mobile-category-button {
+            display: flex; justify-content: space-between; align-items: center; gap: 12px;
+            width: 100%; padding: 15px; border: 1px solid #344967; border-radius: 10px;
+            background: #101d30; color: #fff; text-align: left; font-size: 14px;
+          }
+          .wiv-mobile-category-button span { color: #93c5fd; font-size: 22px; }
+          .wiv-mobile-dashboard-panel, .wiv-mobile-left-panel {
+            position: absolute !important; inset: 0 !important; width: 100% !important;
+            max-width: none !important; z-index: 50 !important; padding: 14px !important;
+            padding-top: 66px !important; border: 0 !important; box-shadow: none !important;
+            background: rgba(5,12,25,.99) !important;
+          }
+          .wiv-mobile-backdrop { z-index: 45 !important; background: rgba(0,0,0,.55) !important; }
+          .wiv-mobile-header { top: 10px !important; left: 10px !important; padding: 8px 10px !important; }
+          .wiv-mobile-header h1 { font-size: 14px !important; }
+          .wiv-mobile-header p { display: none !important; }
+          .wiv-mobile-search { top: 62px !important; width: calc(100% - 24px) !important; }
+          .wiv-mobile-zoom { right: 12px !important; bottom: 14px !important; }
+        }
+      `}</style>
+
       {/* HEADER */}
-      <header style={styles.header}>
+      <header className="wiv-mobile-header" style={styles.header}>
         <h1 style={styles.logo}>🌍 WORLD IN VIEW</h1>
         <p style={styles.subtitle}>Live Global Monitoring Platform</p>
       </header>
 
-      {/* DASHBOARD TOGGLE */}
+      {/* DESKTOP DASHBOARD TOGGLE */}
       <button
-        onClick={() => setDashboardOpen((value) => !value)}
+        className="wiv-desktop-dashboard-toggle"
+        onClick={() => { setMobileCategory(''); setDashboardOpen((value) => !value) }}
         style={styles.dashboardButton}
       >
         {dashboardOpen ? '✕ Close dashboard' : '☰ Monitoring'}
       </button>
 
+      {/* MOBILE MENU TOGGLE */}
+      <button
+        className="wiv-mobile-menu-toggle"
+        onClick={() => setMobileMenuOpen((value) => !value)}
+        aria-label={mobileMenuOpen ? 'Close monitoring categories' : 'Open monitoring categories'}
+      >
+        {mobileMenuOpen ? '✕ Close' : '☰ Menu'}
+      </button>
+
+      {mobileMenuOpen && (
+        <div className="wiv-mobile-menu">
+          <div className="wiv-mobile-menu-heading">Global Monitoring Categories</div>
+          {[
+            { id: 'weather', label: '🌦️ Worldwide Weather' },
+            { id: 'earthquake', label: '🌎 Earthquake Monitoring' },
+            { id: 'volcano', label: '🌋 Volcano Monitoring' },
+            { id: 'cyclone', label: '🌀 Cyclone & Hurricane' },
+            { id: 'tsunami', label: '🌊 Tsunami Monitoring' },
+            { id: 'wildfire', label: '🔥 Wildfire Monitoring' },
+            { id: 'flood', label: '🌧️ Flood Monitoring' },
+            { id: 'natural-disaster', label: '🌍 Natural Disaster Monitoring' },
+            { id: 'space', label: '🚀 Space & Satellite Monitoring' },
+          ].map((category) => (
+            <button
+              key={category.id}
+              className="wiv-mobile-category-button"
+              onClick={() => {
+                setMobileCategory(category.id)
+                setDashboardOpen(true)
+                setMobileMenuOpen(false)
+              }}
+            >
+              {category.label}<span>›</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* LOCATION SEARCH */}
-      <section style={styles.searchPanel}>
+      <section className="wiv-mobile-search" style={styles.searchPanel}>
         <div style={styles.searchBox}>
           <span style={{ fontSize: 20 }}>⌕</span>
           <input
@@ -1548,12 +1627,19 @@ function App() {
         <>
           <button
             aria-label="Close monitoring dashboard"
-            onClick={() => setDashboardOpen(false)}
+            onClick={() => { setDashboardOpen(false); setMobileCategory('') }}
+            className="wiv-mobile-backdrop"
             style={styles.backdrop}
           />
 
           {/* LEFT SIDEBAR: REMAINING MONITORING CATEGORIES */}
-          <aside style={styles.remainingSidebar}>
+          <aside
+            className="wiv-mobile-left-panel"
+            style={{
+              ...styles.remainingSidebar,
+              display: !mobileCategory || ['tsunami', 'wildfire', 'flood', 'natural-disaster', 'space'].includes(mobileCategory) ? 'block' : 'none',
+            }}
+          >
             <div style={styles.dashboardHeader}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 18 }}>Remaining Categories</h2>
@@ -1561,61 +1647,54 @@ function App() {
                   Additional global monitoring systems
                 </p>
               </div>
+              <button
+                className="wiv-mobile-close-left"
+                onClick={() => { setDashboardOpen(false); setMobileCategory('') }}
+                style={styles.closeButton}
+                aria-label="Close monitoring panel"
+              >×</button>
             </div>
 
-          <div style={styles.remainingCategory}>
+          <div style={{ ...styles.remainingCategory, display: !mobileCategory || mobileCategory === 'tsunami' ? 'flex' : 'none' }}>
   <span>🌊 Tsunami Monitoring</span>
   <span style={styles.categoryReady}>Panel available</span>
 </div>
-<TsunamiMonitoring viewerRef={viewerRef} />
+<div style={{ display: !mobileCategory || mobileCategory === 'tsunami' ? 'block' : 'none' }}><TsunamiMonitoring viewerRef={viewerRef} /></div>
 
-<div style={styles.remainingCategory}>
+<div style={{ ...styles.remainingCategory, display: !mobileCategory || mobileCategory === 'wildfire' ? 'flex' : 'none' }}>
   <span>🔥 Wildfire Monitoring</span>
   <span style={styles.categoryReady}>Panel available</span>
 </div>
-<WildfireMonitoring />
-            <div style={styles.remainingCategory}>
+<div style={{ display: !mobileCategory || mobileCategory === 'wildfire' ? 'block' : 'none' }}><WildfireMonitoring /></div>
+            <div style={{ ...styles.remainingCategory, display: !mobileCategory || mobileCategory === 'flood' ? 'flex' : 'none' }}>
+
   <span>🌊 Flood Monitoring</span>
   <span style={styles.categoryReady}>Panel available</span>
 </div>
-<FloodMonitoring />
+<div style={{ display: !mobileCategory || mobileCategory === 'flood' ? 'block' : 'none' }}><FloodMonitoring /></div>
 
-<div style={styles.remainingCategory}>
+<div style={{ ...styles.remainingCategory, display: !mobileCategory || mobileCategory === 'natural-disaster' ? 'flex' : 'none' }}>
   <span>🌍 Natural Disaster Monitoring</span>
   <span style={styles.categoryReady}>Panel available</span>
 </div>
-<NaturalDisasterMonitoring showMarkers={true} />
-            <div style={styles.remainingCategory}>
+<div style={{ display: !mobileCategory || mobileCategory === 'natural-disaster' ? 'block' : 'none' }}><NaturalDisasterMonitoring showMarkers={true} /></div>
+            <div style={{ ...styles.remainingCategory, display: !mobileCategory || mobileCategory === 'space' ? 'flex' : 'none' }}>
   <span>🚀 Space & Satellite Monitoring</span>
   <span style={styles.categoryReady}>Panel available</span>
 </div>
 
-<SpaceSatelliteMonitoring showMarkers={true} />
+<div style={{ display: !mobileCategory || mobileCategory === 'space' ? 'block' : 'none' }}><SpaceSatelliteMonitoring showMarkers={true} /></div>
 
-            <div style={styles.remainingCategory}>
-              <span>🔥 Wildfire Monitoring</span>
-              <span style={styles.categoryComing}>Coming soon</span>
-            </div>
-            <div style={styles.remainingCategory}>
-              <span>🌊 Flood Monitoring</span>
-              <span style={styles.categoryComing}>Coming soon</span>
-            </div>
-            <div style={styles.remainingCategory}>
-              <span>🌪️ Natural Disaster Monitoring</span>
-              <span style={styles.categoryComing}>Coming soon</span>
-            </div>
-            <div style={styles.remainingCategory}>
-              <span>🛰️ Space & Satellite Monitoring</span>
-              <span style={styles.categoryComing}>Coming soon</span>
-            </div>
-            <div style={styles.remainingCategory}>
-              <span>☢️ Nuclear & Radiation Monitoring</span>
-              <span style={styles.categoryComing}>Coming soon</span>
-            </div>
           </aside>
 
           {/* RIGHT SIDE: EXISTING MONITORING DASHBOARD */}
-          <aside style={styles.dashboard}>
+          <aside
+            className="wiv-mobile-dashboard-panel"
+            style={{
+              ...styles.dashboard,
+              display: !mobileCategory || ['weather', 'earthquake', 'volcano', 'cyclone'].includes(mobileCategory) ? 'block' : 'none',
+            }}
+          >
             <div style={styles.dashboardHeader}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 18 }}>Monitoring dashboard</h2>
@@ -1624,7 +1703,7 @@ function App() {
                 </p>
               </div>
               <button
-                onClick={() => setDashboardOpen(false)}
+                onClick={() => { setDashboardOpen(false); setMobileCategory('') }}
                 style={styles.closeButton}
               >
                 ×
@@ -1632,7 +1711,7 @@ function App() {
             </div>
 
             {/* WORLDWIDE WEATHER */}
-            <section style={styles.panel}>
+            <section style={{ ...styles.panel, display: !mobileCategory || mobileCategory === 'weather' ? 'block' : 'none' }}>
               <div style={styles.panelHeading}>
                 <div>
                   <div style={styles.weatherTitle}>
@@ -1736,7 +1815,7 @@ function App() {
               </div>
             </section>
             {/* EARTHQUAKES */}
-            <section style={styles.panel}>
+            <section style={{ ...styles.panel, display: !mobileCategory || mobileCategory === 'earthquake' ? 'block' : 'none' }}>
               <div style={styles.panelHeading}>
                 <div>
                   <div style={styles.panelTitle}>
@@ -1879,7 +1958,7 @@ function App() {
             </section>
 
             {/* VOLCANO CATALOGUE */}
-            <section style={styles.panel}>
+            <section style={{ ...styles.panel, display: !mobileCategory || mobileCategory === 'volcano' ? 'block' : 'none' }}>
               <div style={styles.panelHeading}>
                 <div>
                   <div style={styles.volcanoTitle}>
@@ -1951,7 +2030,7 @@ function App() {
             </section>
 
             {/* USGS VOLCANO ALERTS */}
-            <section style={styles.panel}>
+            <section style={{ ...styles.panel, display: !mobileCategory || mobileCategory === 'volcano' ? 'block' : 'none' }}>
               <div style={styles.panelHeading}>
                 <div>
                   <div style={styles.usgsAlertTitle}>
@@ -2095,7 +2174,7 @@ function App() {
             </section>
 
             {/* WEEKLY VOLCANIC ACTIVITY */}
-            <section style={styles.panel}>
+            <section style={{ ...styles.panel, display: !mobileCategory || mobileCategory === 'volcano' ? 'block' : 'none' }}>
               <div style={styles.panelHeading}>
                 <div>
                   <div style={styles.activityTitle}>
@@ -2242,14 +2321,14 @@ function App() {
                 <br />The website checks for report updates every 6 hours.
               </div>
             </section>
-            <CycloneMonitoring viewerRef={viewerRef} />
-            <WildfireMonitoring />
+            <div style={{ display: !mobileCategory || mobileCategory === 'cyclone' ? 'block' : 'none' }}><CycloneMonitoring viewerRef={viewerRef} /></div>
+            <div style={{ display: !mobileCategory || mobileCategory === 'wildfire' ? 'block' : 'none' }}><WildfireMonitoring /></div>
           </aside>
         </>
       )}
 
       {/* ZOOM BUTTONS */}
-      <div style={styles.zoomControls}>
+      <div className="wiv-mobile-zoom" style={styles.zoomControls}>
         <button onClick={zoomIn} style={styles.zoomButton}>+</button>
         <button onClick={zoomOut} style={styles.zoomButton}>−</button>
       </div>
