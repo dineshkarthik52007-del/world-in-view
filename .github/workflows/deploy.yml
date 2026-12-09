@@ -26,6 +26,176 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Download GDACS current cyclone events
+        run: |
+          mkdir -p public/cyclone
+
+          python - <<'PY'
+          import json
+          import urllib.request
+          import urllib.parse
+          from datetime import datetime, timedelta, timezone
+
+          now = datetime.now(timezone.utc)
+          start = now - timedelta(days=60)
+
+          params = {
+              "eventlist": "TC",
+              "fromdate": start.strftime("%Y-%m-%d"),
+              "todate": now.strftime("%Y-%m-%d"),
+              "alertlevel": "red;orange;green"
+          }
+
+          url = (
+              "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?"
+              + urllib.parse.urlencode(params)
+          )
+
+          status = {
+              "available": False,
+              "lastChecked": now.isoformat(),
+              "totalEvents": 0,
+              "retainedEvents": 0,
+              "source": "GDACS",
+              "error": None
+          }
+
+          records = []
+
+          try:
+              request = urllib.request.Request(
+                  url,
+                  headers={
+                      "User-Agent": "WorldInView/1.0",
+                      "Accept": "application/geo+json, application/json"
+                  }
+              )
+
+              with urllib.request.urlopen(request, timeout=90) as response:
+                  data = json.loads(response.read())
+
+              features = data.get("features", [])
+              status["totalEvents"] = len(features)
+
+              for feature in features:
+                  properties = feature.get("properties") or {}
+                  geometry = feature.get("geometry") or {}
+
+                  current = properties.get(
+                      "iscurrent",
+                      properties.get("is_current", False)
+                  )
+
+                  if str(current).lower() != "true":
+                      continue
+
+                  coordinates = geometry.get("coordinates")
+
+                  if (
+                      geometry.get("type") != "Point"
+                      or not isinstance(coordinates, list)
+                      or len(coordinates) < 2
+                  ):
+                      continue
+
+                  try:
+                      longitude = float(coordinates[0])
+                      latitude = float(coordinates[1])
+
+                      if not (
+                          -180 <= longitude <= 180
+                          and -90 <= latitude <= 90
+                      ):
+                          continue
+
+                      severity_data = (
+                          properties.get("severitydata")
+                          or properties.get("severityData")
+                          or {}
+                      )
+
+                      severity_text = (
+                          severity_data.get("severitytext")
+                          or severity_data.get("text")
+                          or properties.get("severitytext")
+                      )
+
+                      severity_value = (
+                          severity_data.get("severity")
+                          if severity_data.get("severity") is not None
+                          else severity_data.get("value")
+                      )
+
+                      severity_unit = (
+                          severity_data.get("severityunit")
+                          or severity_data.get("unit")
+                          or properties.get("severityunit")
+                      )
+
+                      severity = "Not provided by GDACS"
+
+                      if severity_text:
+                          severity = str(severity_text)
+                      elif severity_value is not None:
+                          severity = str(severity_value)
+                          if severity_unit:
+                              severity += f" {severity_unit}"
+
+                      event_id = (
+                          properties.get("eventid")
+                          or properties.get("id")
+                          or feature.get("id")
+                          or ""
+                      )
+
+                      name = (
+                          properties.get("name")
+                          or properties.get("eventname")
+                          or "Unnamed tropical cyclone"
+                      )
+
+                      records.append({
+                          "id": str(event_id or name),
+                          "name": str(name),
+                          "country": str(
+                              properties.get("country")
+                              or properties.get("affectedcountries")
+                              or properties.get("location")
+                              or f"Coordinates: {latitude:.2f}°, {longitude:.2f}°"
+                          ),
+                          "alert": str(
+                              properties.get("alertlevel") or "green"
+                          ).lower(),
+                          "severity": severity,
+                          "date": str(
+                              properties.get("fromdate")
+                              or properties.get("todate")
+                              or "Date unavailable"
+                          ),
+                          "longitude": longitude,
+                          "latitude": latitude
+                      })
+
+                  except (ValueError, TypeError):
+                      continue
+
+              status["available"] = True
+              status["retainedEvents"] = len(records)
+
+          except Exception as error:
+              status["error"] = str(error)
+              print(f"GDACS cyclone download failed: {error}")
+
+          with open("public/cyclone/events.json", "w") as file:
+              json.dump(records, file, separators=(",", ":"))
+
+          with open("public/cyclone/status.json", "w") as file:
+              json.dump(status, file, indent=2)
+
+          print(f"Current cyclone events: {len(records)}")
+          print("Cyclone data files created.")
+          PY
+
       - name: Download official tsunami feeds
         run: |
           mkdir -p public/tsunami
