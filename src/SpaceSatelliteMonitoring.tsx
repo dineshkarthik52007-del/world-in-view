@@ -15,8 +15,7 @@ type Props = {
   showMarkers?: boolean
 }
 
-const NASA_API = 'https://api.nasa.gov/DONKI'
-const NASA_KEY = 'DEMO_KEY'
+const NASA_API = 'https://ccmc.gsfc.nasa.gov/DONKI-API/get'
 const NOAA_ALERTS = 'https://services.swpc.noaa.gov/products/alerts.json'
 
 const styles: Record<string, React.CSSProperties> = {
@@ -145,15 +144,15 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
       const endpoints = [
         {
           type: 'Solar Flare',
-          url: `${NASA_API}/FLR?startDate=${startDate}&endDate=${endDate}&api_key=${NASA_KEY}`,
+          url: `${NASA_API}/FLR?startDate=${startDate}&endDate=${endDate}`,
         },
         {
           type: 'Coronal Mass Ejection',
-          url: `${NASA_API}/CME?startDate=${startDate}&endDate=${endDate}&api_key=${NASA_KEY}`,
+          url: `${NASA_API}/CME?startDate=${startDate}&endDate=${endDate}`,
         },
         {
           type: 'Geomagnetic Storm',
-          url: `${NASA_API}/GST?startDate=${startDate}&endDate=${endDate}&api_key=${NASA_KEY}`,
+          url: `${NASA_API}/GST?startDate=${startDate}&endDate=${endDate}`,
         },
       ]
 
@@ -176,10 +175,15 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
       )
 
       const nasaEvents: SpaceEvent[] = []
+      const failedFeeds: string[] = []
 
-      results.forEach((result) => {
+      results.forEach((result, index) => {
         if (result.status !== 'fulfilled') {
-          console.warn(result.reason)
+          failedFeeds.push(endpoints[index].type)
+          console.warn(
+            `${endpoints[index].type} feed unavailable:`,
+            result.reason
+          )
           return
         }
 
@@ -198,7 +202,9 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
             item.note ||
             item.comment ||
             item.link ||
-            item.instruments?.map((instrument: any) => instrument.displayName).join(', ') ||
+            item.instruments
+              ?.map((instrument: any) => instrument.displayName)
+              .join(', ') ||
             'NASA space-weather event record'
 
           const link =
@@ -230,6 +236,7 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
       })
 
       let noaaEvents: SpaceEvent[] = []
+      let noaaAvailable = false
 
       try {
         const response = await fetch(NOAA_ALERTS)
@@ -244,18 +251,29 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
           throw new Error('Invalid NOAA alerts response')
         }
 
+        noaaAvailable = true
+
         noaaEvents = data.map((item: any, index: number) => {
           const message = String(
             item.message || item.product_id || 'Space weather alert'
           )
 
+          const productCode = String(item.product_id || '')
+
+          const severity = productCode.startsWith('ALTEF')
+            ? 'Advisory'
+            : eventSeverity(message)
+
           return {
-            id: `NOAA-${item.product_id || index}`,
+            id: `NOAA-${productCode || index}`,
             type: 'NOAA Space Weather Alert',
             title: message,
-            date: item.issue_datetime || item.product_issue_time || '',
+            date:
+              item.issue_datetime ||
+              item.product_issue_time ||
+              '',
             details: message,
-            severity: eventSeverity(message),
+            severity,
             url: 'https://www.spaceweather.gov/products/alerts-watches-and-warnings',
           }
         })
@@ -272,10 +290,16 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
       setEvents(combined)
       setLastUpdated(new Date().toLocaleString())
 
-      if (results.every(result => result.status === 'rejected') && noaaEvents.length === 0) {
-        setError('NASA and NOAA feeds are currently unavailable.')
-      } else if (results.some(result => result.status === 'rejected')) {
-        setError('Some NASA feeds were unavailable. Available feeds are displayed.')
+      if (failedFeeds.length > 0 && !noaaAvailable) {
+        setError(
+          `Unavailable feeds: ${failedFeeds.join(', ')} and NOAA alerts.`
+        )
+      } else if (failedFeeds.length > 0) {
+        setError(
+          `Some NASA feeds are unavailable: ${failedFeeds.join(', ')}. Available feeds are displayed.`
+        )
+      } else if (!noaaAvailable) {
+        setError('NOAA alerts are currently unavailable.')
       }
     } catch (err) {
       console.error(err)
@@ -295,7 +319,7 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
 
   const red = events.filter(event => event.severity === 'Red').length
   const orange = events.filter(event => event.severity === 'Orange').length
-  const green = events.filter(event => event.severity === 'Green').length
+  const other = events.length - red - orange
 
   return (
     <div style={styles.panel}>
@@ -310,23 +334,31 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
         </div>
 
         <div style={styles.stat}>
-          <div style={{ ...styles.number, color: '#f87171' }}>{red}</div>
+          <div style={{ ...styles.number, color: '#f87171' }}>
+            {red}
+          </div>
           <div style={styles.label}>Red severity</div>
         </div>
 
         <div style={styles.stat}>
-          <div style={{ ...styles.number, color: '#fb923c' }}>{orange}</div>
+          <div style={{ ...styles.number, color: '#fb923c' }}>
+            {orange}
+          </div>
           <div style={styles.label}>Orange severity</div>
         </div>
 
         <div style={styles.stat}>
-          <div style={{ ...styles.number, color: '#4ade80' }}>{green}</div>
-          <div style={styles.label}>Green / other records</div>
+          <div style={{ ...styles.number, color: '#4ade80' }}>
+            {other}
+          </div>
+          <div style={styles.label}>Green / Advisory / Other</div>
         </div>
       </div>
 
       {loading && (
-        <div style={styles.status}>Loading NASA and NOAA data...</div>
+        <div style={styles.status}>
+          Loading NASA and NOAA data...
+        </div>
       )}
 
       {error && (
@@ -389,12 +421,12 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
       </div>
 
       <div style={styles.status}>
-        Sources: NASA DONKI and NOAA Space Weather Prediction Center.
+        Sources: NASA CCMC DONKI and NOAA Space Weather Prediction Center.
       </div>
 
       <div style={styles.status}>
         Updates every 10 minutes. NASA event records and NOAA alerts are
-        published at their respective source update intervals; this panel
+        published at their respective source update intervals. This panel
         does not represent every satellite or spacecraft.
       </div>
 
