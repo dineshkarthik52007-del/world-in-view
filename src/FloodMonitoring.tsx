@@ -14,147 +14,61 @@ type FloodEvent = {
   url: string
 }
 
-const API =
-  'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH'
-
-function getText(value: unknown, fallback = 'Not available'): string {
-  if (value === null || value === undefined || value === '') return fallback
-  return String(value)
+type FloodStatus = {
+  available: boolean
+  lastChecked: string
+  totalEvents: number
+  retainedEvents: number
+  source: string
+  error: string | null
 }
 
-function getCoordinates(geometry: any): [number, number] | null {
-  if (!geometry?.coordinates) return null
+const BASE = import.meta.env.BASE_URL
 
-  const findPoint = (value: any): [number, number] | null => {
-    if (
-      Array.isArray(value) &&
-      value.length >= 2 &&
-      typeof value[0] === 'number' &&
-      typeof value[1] === 'number'
-    ) {
-      return [value[0], value[1]]
-    }
+function alertColor(alert: string) {
+  const value = alert.toLowerCase()
 
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        const point = findPoint(item)
-        if (point) return point
-      }
-    }
+  if (value.includes('red')) return Color.RED
+  if (value.includes('orange')) return Color.ORANGE
 
-    return null
-  }
-
-  return findPoint(geometry.coordinates)
-}
-
-function getAlertColor(alert: string) {
-  const level = alert.toLowerCase()
-
-  if (level.includes('red')) return Color.RED
-  if (level.includes('orange')) return Color.ORANGE
   return Color.GREEN
 }
 
 export default function FloodMonitoring() {
   const [events, setEvents] = useState<FloodEvent[]>([])
+  const [status, setStatus] = useState<FloodStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState('')
-  const [totalEvents, setTotalEvents] = useState(0)
 
   useEffect(() => {
     let active = true
 
-    const fetchFloods = async () => {
+    const fetchFloodData = async () => {
       try {
-        const now = new Date()
-        const from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+        const timestamp = Date.now()
 
-        const fromDate = from.toISOString().slice(0, 10)
-        const toDate = now.toISOString().slice(0, 10)
+        const [eventsResponse, statusResponse] = await Promise.all([
+          fetch(`${BASE}flood/floods.json?t=${timestamp}`),
+          fetch(`${BASE}flood/status.json?t=${timestamp}`)
+        ])
 
-        const url =
-          `${API}?eventlist=FL&fromdate=${fromDate}&todate=${toDate}`
-
-        const response = await fetch(url)
-
-        if (!response.ok) {
-          throw new Error(`GDACS API error: ${response.status}`)
+        if (!eventsResponse.ok || !statusResponse.ok) {
+          throw new Error('Unable to access flood data files')
         }
 
-        const data = await response.json()
+        const [eventsData, statusData] = await Promise.all([
+          eventsResponse.json(),
+          statusResponse.json()
+        ])
 
-        const features = Array.isArray(data)
-          ? data
-          : Array.isArray(data.features)
-            ? data.features
-            : []
-
-        const parsed: FloodEvent[] = features
-          .map((feature: any, index: number) => {
-            const properties = feature.properties ?? feature
-            const coordinates = getCoordinates(feature.geometry)
-
-            if (!coordinates) return null
-
-            const [longitude, latitude] = coordinates
-
-            if (
-              !Number.isFinite(latitude) ||
-              !Number.isFinite(longitude) ||
-              Math.abs(latitude) > 90 ||
-              Math.abs(longitude) > 180
-            ) {
-              return null
-            }
-
-            const eventId = getText(
-              properties.eventid ?? properties.id,
-              String(index)
-            )
-
-            const eventType = getText(properties.eventtype, 'FL')
-
-            return {
-              id: `${eventType}-${eventId}`,
-              name: getText(
-                properties.name ??
-                properties.eventname ??
-                properties.title,
-                'Flood event'
-              ),
-              country: getText(
-                properties.country ??
-                properties.countryname
-              ),
-              alert: getText(
-                properties.alertlevel ??
-                properties.alert,
-                'Unspecified'
-              ),
-              date: getText(
-                properties.fromdate ??
-                properties.todate ??
-                properties.datetime ??
-                properties.date
-              ),
-              latitude,
-              longitude,
-              url: getText(
-                properties.url ??
-                properties.link,
-                `https://www.gdacs.org/report.aspx?eventtype=FL&eventid=${eventId}`
-              )
-            }
-          })
-          .filter((event: FloodEvent | null): event is FloodEvent => event !== null)
+        if (!Array.isArray(eventsData)) {
+          throw new Error('Invalid flood events data')
+        }
 
         if (!active) return
 
-        setEvents(parsed)
-        setTotalEvents(features.length)
-        setLastUpdated(new Date().toLocaleString())
+        setEvents(eventsData)
+        setStatus(statusData)
         setError('')
       } catch (err) {
         if (!active) return
@@ -167,9 +81,12 @@ export default function FloodMonitoring() {
       }
     }
 
-    fetchFloods()
+    fetchFloodData()
 
-    const interval = window.setInterval(fetchFloods, 10 * 60 * 1000)
+    const interval = window.setInterval(
+      fetchFloodData,
+      10 * 60 * 1000
+    )
 
     return () => {
       active = false
@@ -191,16 +108,14 @@ export default function FloodMonitoring() {
 
   return (
     <>
-      <section
-        style={{
-          background: '#101827',
-          color: '#ffffff',
-          padding: '16px',
-          borderRadius: '10px',
-          marginTop: '12px',
-          fontFamily: 'Arial, sans-serif'
-        }}
-      >
+      <section style={{
+        background: '#101827',
+        color: '#ffffff',
+        padding: '16px',
+        borderRadius: '10px',
+        marginTop: '12px',
+        fontFamily: 'Arial, sans-serif'
+      }}>
         <h3 style={{ marginTop: 0 }}>
           🌊 GLOBAL FLOOD MONITORING
         </h3>
@@ -223,7 +138,7 @@ export default function FloodMonitoring() {
 
           <div>
             <strong style={{ fontSize: '22px' }}>
-              {totalEvents}
+              {status?.totalEvents ?? 0}
             </strong>
             <div>Events reported</div>
           </div>
@@ -259,15 +174,21 @@ export default function FloodMonitoring() {
             ? 'Loading flood information...'
             : error
               ? `Feed unavailable: ${error}`
-              : '● Data available'}
+              : status?.available
+                ? '● Data available'
+                : `● Feed unavailable: ${status?.error || 'No data available'}`}
         </p>
 
         <p style={{ color: '#9ca3af', fontSize: '11px' }}>
-          Last successful update: {lastUpdated || 'Waiting for data'}
+          Last successful collection: {
+            status?.available && status.lastChecked
+              ? new Date(status.lastChecked).toLocaleString()
+              : 'Not available'
+          }
         </p>
 
         <p style={{ color: '#9ca3af', fontSize: '11px' }}>
-          Automatic refresh: Every 10 minutes
+          Automatic website refresh: Every 10 minutes
         </p>
 
         <hr style={{ borderColor: '#374151', margin: '14px 0' }} />
@@ -277,7 +198,9 @@ export default function FloodMonitoring() {
         <div style={{ marginTop: '10px' }}>
           {events.length === 0 && !loading && (
             <p style={{ fontSize: '12px', color: '#9ca3af' }}>
-              {error ? 'Flood data could not be loaded.' : 'No flood events with valid coordinates found.'}
+              {error
+                ? 'Flood data could not be loaded.'
+                : 'No flood events with valid coordinates found in this reporting period.'}
             </p>
           )}
 
@@ -292,25 +215,21 @@ export default function FloodMonitoring() {
             >
               <strong>{event.name}</strong>
 
-              <p style={{ margin: '5px 0' }}>
-                Country: {event.country}
-              </p>
+              <p>Country: {event.country}</p>
 
-              <p style={{ margin: '5px 0' }}>
+              <p>
                 Alert: <span style={{
-                  color: getAlertColor(event.alert).toCssColorString()
+                  color: alertColor(event.alert).toCssColorString()
                 }}>
                   {event.alert}
                 </span>
               </p>
 
-              <p style={{ margin: '5px 0' }}>
+              <p>
                 Coordinates: {event.latitude.toFixed(3)}, {event.longitude.toFixed(3)}
               </p>
 
-              <p style={{ margin: '5px 0' }}>
-                Date: {event.date}
-              </p>
+              <p>Date: {event.date || 'Not available'}</p>
 
               <a
                 href={event.url}
@@ -326,7 +245,7 @@ export default function FloodMonitoring() {
 
         <p style={{ fontSize: '11px', color: '#9ca3af' }}>
           Source: Global Disaster Awareness and Coordination System (GDACS).
-          Event reports are not live river-level measurements or guaranteed
+          Reports are not live river-level measurements or guaranteed
           real-time flood observations.
         </p>
 
@@ -351,7 +270,7 @@ export default function FloodMonitoring() {
           )}
           point={{
             pixelSize: 11,
-            color: getAlertColor(event.alert),
+            color: alertColor(event.alert),
             outlineColor: Color.WHITE,
             outlineWidth: 1
           }}
