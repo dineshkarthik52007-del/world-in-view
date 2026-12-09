@@ -177,7 +177,7 @@ function SpaceSatelliteMonitoring({ showMarkers = true }: Props) {
 
       const nasaEvents: SpaceEvent[] = []
 
-      results.forEach((result, index) => {
+      results.forEach((result) => {
         if (result.status !== 'fulfilled') {
           console.warn(result.reason)
           return
