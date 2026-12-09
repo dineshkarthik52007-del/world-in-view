@@ -17,29 +17,7 @@ type Props = {
   viewerRef: any
 }
 
-const API =
-  'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH'
-
-const getValue = (obj: any, ...keys: string[]) => {
-  if (!obj) return undefined
-
-  for (const key of keys) {
-    const actualKey = Object.keys(obj).find(
-      (k) => k.toLowerCase() === key.toLowerCase()
-    )
-
-    if (
-      actualKey &&
-      obj[actualKey] !== null &&
-      obj[actualKey] !== undefined &&
-      obj[actualKey] !== ''
-    ) {
-      return obj[actualKey]
-    }
-  }
-
-  return undefined
-}
+const DATA_URL = `${import.meta.env.BASE_URL}cyclone/events.json`
 
 export default function CycloneMonitoring({ viewerRef }: Props) {
   const [events, setEvents] = useState<CycloneEvent[]>([])
@@ -52,116 +30,37 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
     try {
       setError('')
 
-      const today = new Date()
-      const from = new Date()
-      from.setDate(today.getDate() - 60)
-
-      const formatDate = (date: Date) =>
-        date.toISOString().slice(0, 10)
-
-      const params = new URLSearchParams({
-        eventlist: 'TC',
-        fromdate: formatDate(from),
-        todate: formatDate(today),
-        alertlevel: 'red;orange;green',
-      })
-
-      const response = await fetch(`${API}?${params.toString()}`)
+      const response = await fetch(
+        `${DATA_URL}?t=${Date.now()}`
+      )
 
       if (!response.ok) {
-        throw new Error(`GDACS request failed (${response.status})`)
+        throw new Error(`Cyclone data request failed (${response.status})`)
       }
 
       const data = await response.json()
 
-      const currentEvents: CycloneEvent[] = (data.features || [])
-        .filter((feature: any) => {
-          const p = feature.properties || {}
-          const current = getValue(p, 'iscurrent', 'is_current')
+      if (!Array.isArray(data)) {
+        throw new Error('Invalid cyclone data format')
+      }
 
-          return String(current).toLowerCase() === 'true'
-        })
-        .map((feature: any) => {
-          const p = feature.properties || {}
-          const coordinates = feature.geometry?.coordinates
+      const validEvents = data.filter((event: any) =>
+        event &&
+        typeof event.id === 'string' &&
+        typeof event.name === 'string' &&
+        Number.isFinite(Number(event.longitude)) &&
+        Number.isFinite(Number(event.latitude)) &&
+        Number(event.longitude) >= -180 &&
+        Number(event.longitude) <= 180 &&
+        Number(event.latitude) >= -90 &&
+        Number(event.latitude) <= 90
+      ).map((event: any) => ({
+        ...event,
+        longitude: Number(event.longitude),
+        latitude: Number(event.latitude)
+      }))
 
-          if (
-            feature.geometry?.type !== 'Point' ||
-            !Array.isArray(coordinates) ||
-            coordinates.length < 2
-          ) {
-            return null
-          }
-
-          const longitude = Number(coordinates[0])
-          const latitude = Number(coordinates[1])
-
-          if (
-            !Number.isFinite(longitude) ||
-            !Number.isFinite(latitude) ||
-            longitude < -180 ||
-            longitude > 180 ||
-            latitude < -90 ||
-            latitude > 90
-          ) {
-            return null
-          }
-
-          const severityData =
-            getValue(p, 'severitydata', 'severityData') || {}
-
-          const severityText =
-            getValue(severityData, 'severitytext', 'text') ||
-            getValue(p, 'severitytext')
-
-          const severityValue =
-            getValue(severityData, 'severity', 'value') ??
-            getValue(p, 'severity')
-
-          const severityUnit =
-            getValue(severityData, 'severityunit', 'unit') ||
-            getValue(p, 'severityunit')
-
-          let severity = 'Not provided by GDACS'
-
-          if (severityText) {
-            severity = String(severityText)
-          } else if (severityValue !== undefined) {
-            severity = `${severityValue}${
-              severityUnit ? ` ${severityUnit}` : ''
-            }`
-          }
-
-          const country =
-            getValue(p, 'country', 'affectedcountries', 'location') ||
-            `Coordinates: ${latitude.toFixed(2)}°, ${longitude.toFixed(2)}°`
-
-          return {
-            id: String(
-              getValue(p, 'eventid', 'id') ||
-              `${getValue(p, 'name', 'eventname')}-${getValue(p, 'fromdate')}`
-            ),
-            name:
-              getValue(p, 'name', 'eventname') ||
-              'Unnamed tropical cyclone',
-            country: String(country),
-            alert: String(
-              getValue(p, 'alertlevel') || 'green'
-            ).toLowerCase(),
-            severity,
-            date: String(
-              getValue(p, 'fromdate', 'todate') || 'Date unavailable'
-            ),
-            longitude,
-            latitude,
-          }
-        })
-        .filter(
-          (event: CycloneEvent | null): event is CycloneEvent =>
-            event !== null
-        )
-
-      setEvents(currentEvents)
+      setEvents(validEvents)
       setLastUpdated(new Date().toLocaleString())
     } catch (err) {
       setError(
@@ -191,13 +90,17 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
 
     const prefix = 'world-in-view-cyclone-'
 
-    const existing = viewer.entities.values.filter((entity: any) =>
-      String(entity.id).startsWith(prefix)
-    )
+    const removeMarkers = () => {
+      const existing = viewer.entities.values.filter(
+        (entity: any) => String(entity.id).startsWith(prefix)
+      )
 
-    existing.forEach((entity: any) =>
-      viewer.entities.remove(entity)
-    )
+      existing.forEach((entity: any) =>
+        viewer.entities.remove(entity)
+      )
+    }
+
+    removeMarkers()
 
     if (!visible) return
 
@@ -236,16 +139,7 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
     })
 
     return () => {
-      const currentViewer = viewerRef?.current?.cesiumElement
-      if (!currentViewer) return
-
-      const markers = currentViewer.entities.values.filter(
-        (entity: any) => String(entity.id).startsWith(prefix)
-      )
-
-      markers.forEach((entity: any) =>
-        currentViewer.entities.remove(entity)
-      )
+      removeMarkers()
     }
   }, [events, visible, viewerRef])
 
@@ -264,11 +158,11 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
   }
 
   const redCount = events.filter(
-    (e) => e.alert === 'red'
+    (event) => event.alert === 'red'
   ).length
 
   const orangeCount = events.filter(
-    (e) => e.alert === 'orange'
+    (event) => event.alert === 'orange'
   ).length
 
   const panel: React.CSSProperties = {
@@ -356,6 +250,14 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
           : `Last checked: ${lastUpdated}`}
       </div>
 
+      <div style={{
+        fontSize: '11px',
+        color: '#9ca3af',
+        marginTop: '4px',
+      }}>
+        Data generated by GitHub Actions. Source feed scheduled every 15 minutes.
+      </div>
+
       {error && (
         <p style={{ color: '#f87171' }}>
           Data error: {error}
@@ -433,8 +335,9 @@ export default function CycloneMonitoring({ viewerRef }: Props) {
         marginTop: '14px',
       }}>
         Source: Global Disaster Alert and Coordination System (GDACS).
-        Updates every 10 minutes. Severity is shown only when supplied
-        by GDACS. GDACS alerts do not replace official warnings.
+        Data is collected by GitHub Actions every 15 minutes.
+        Severity is shown only when supplied by GDACS.
+        GDACS alerts do not replace official warnings.
       </p>
     </div>
   )
