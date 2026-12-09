@@ -21,6 +21,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -96,7 +97,10 @@ jobs:
           feed_status = {}
 
           if not key:
-              feed_status["error"] = "NASA_FIRMS_MAP_KEY secret is missing."
+              feed_status["error"] = {
+                  "available": False,
+                  "error": "NASA_FIRMS_MAP_KEY secret is missing."
+              }
           else:
               for source in sources:
                   url = (
@@ -115,9 +119,13 @@ jobs:
 
                       reader = csv.DictReader(io.StringIO(content))
 
-                      if not reader.fieldnames or not {
-                          "latitude", "longitude", "acq_date"
-                      }.issubset(set(reader.fieldnames)):
+                      required = {
+                          "latitude",
+                          "longitude",
+                          "acq_date"
+                      }
+
+                      if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
                           raise ValueError("Unexpected NASA CSV response")
 
                       count = 0
@@ -135,8 +143,8 @@ jobs:
                               record = {
                                   "latitude": lat,
                                   "longitude": lon,
-                                  "date": row.get("acq_date", ""),
-                                  "time": row.get("acq_time", ""),
+                                  "acq_date": row.get("acq_date", ""),
+                                  "acq_time": row.get("acq_time", ""),
                                   "satellite": row.get("satellite", source),
                                   "instrument": row.get("instrument", ""),
                                   "confidence": row.get("confidence", ""),
@@ -153,59 +161,68 @@ jobs:
 
                       feed_status[source] = {
                           "available": True,
-                          "detections": count
+                          "count": count
                       }
 
                       print(f"{source}: {count} detections")
 
                   except Exception as error:
+                      safe_error = str(error).replace(key, "[REDACTED]")
+
                       feed_status[source] = {
                           "available": False,
-                          "error": str(error)
+                          "count": 0,
+                          "error": safe_error
                       }
 
-                      print(f"{source} unavailable: {error}")
+                      print(f"{source} unavailable: {safe_error}")
 
           total = len(records)
 
-          # Keep the strongest 25,000 detections for the website.
+          # Keep the strongest 25,000 detections.
           records.sort(
               key=lambda item: item["frp"],
               reverse=True
           )
 
-          displayed = records[:25000]
+          retained = records[:25000]
 
-          # Sort retained records by observation date and time.
-          displayed.sort(
-              key=lambda item: (item["date"], item["time"]),
+          # Sort retained records by observation time.
+          retained.sort(
+              key=lambda item: (
+                  item["acq_date"],
+                  item["acq_time"]
+              ),
               reverse=True
           )
 
-          data = {
-              "lastChecked": datetime.now(timezone.utc).isoformat(),
-              "windowDays": 1,
-              "totalDetections": total,
-              "displayedDetections": len(displayed),
-              "records": displayed
-          }
+          last_checked = datetime.now(timezone.utc).isoformat()
+
+          # IMPORTANT: Save a direct JSON array.
+          # WildfireMonitoring.tsx expects an array.
+          with open("public/wildfire/fires.json", "w") as file:
+              json.dump(retained, file, separators=(",", ":"))
+
+          successful_sources = [
+              value for value in feed_status.values()
+              if isinstance(value, dict) and value.get("available")
+          ]
 
           status = {
-              "lastChecked": data["lastChecked"],
-              "available": bool(records),
+              "available": len(successful_sources) > 0,
+              "lastChecked": last_checked,
               "totalDetections": total,
-              "displayedDetections": len(displayed),
-              "sources": feed_status
+              "retainedDetections": len(retained),
+              "markerLimit": 3000,
+              "sensors": feed_status
           }
-
-          with open("public/wildfire/fires.json", "w") as file:
-              json.dump(data, file, separators=(",", ":"))
 
           with open("public/wildfire/status.json", "w") as file:
               json.dump(status, file, indent=2)
 
           print(f"Total detections: {total}")
-          print(f"Published detections: {len(displayed)}")
+          print(f"Retained detections: {len(retained)}")
+          print("Wildfire data files created successfully.")
           PY
 
       - name: Setup Node.js
@@ -229,8 +246,10 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     runs-on: ubuntu-latest
     needs: build
+
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
