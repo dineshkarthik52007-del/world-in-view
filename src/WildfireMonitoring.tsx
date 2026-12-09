@@ -29,10 +29,6 @@ type FireStatus = {
   error?: string
 }
 
-type Props = {
-  viewerRef: React.RefObject<any>
-}
-
 const BASE = `${import.meta.env.BASE_URL}wildfire/`
 
 const SENSOR_NAMES: Record<string, string> = {
@@ -41,7 +37,7 @@ const SENSOR_NAMES: Record<string, string> = {
   VIIRS_SNPP_NRT: 'Suomi-NPP VIIRS',
 }
 
-function validFire(fire: Fire) {
+function isValidFire(fire: Fire) {
   return (
     Number.isFinite(fire.latitude) &&
     Number.isFinite(fire.longitude) &&
@@ -52,7 +48,7 @@ function validFire(fire: Fire) {
   )
 }
 
-export default function WildfireMonitoring({ viewerRef }: Props) {
+export default function WildfireMonitoring() {
   const [fires, setFires] = useState<Fire[]>([])
   const [status, setStatus] = useState<FireStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -64,8 +60,12 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
     const loadData = async () => {
       try {
         const [fireResponse, statusResponse] = await Promise.all([
-          fetch(`${BASE}fires.json?t=${Date.now()}`, { cache: 'no-store' }),
-          fetch(`${BASE}status.json?t=${Date.now()}`, { cache: 'no-store' }),
+          fetch(`${BASE}fires.json?t=${Date.now()}`, {
+            cache: 'no-store',
+          }),
+          fetch(`${BASE}status.json?t=${Date.now()}`, {
+            cache: 'no-store',
+          }),
         ])
 
         if (!fireResponse.ok || !statusResponse.ok) {
@@ -77,13 +77,21 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
 
         if (!active) return
 
-        setFires(Array.isArray(fireData) ? fireData.filter(validFire) : [])
+        setFires(
+          Array.isArray(fireData)
+            ? fireData.filter(isValidFire)
+            : []
+        )
+
         setStatus(statusData)
         setError('')
       } catch (err) {
         if (!active) return
+
         setError(
-          err instanceof Error ? err.message : 'Unable to load wildfire data.'
+          err instanceof Error
+            ? err.message
+            : 'Unable to load wildfire data.'
         )
       } finally {
         if (active) setLoading(false)
@@ -91,7 +99,11 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
     }
 
     loadData()
-    const timer = window.setInterval(loadData, 15 * 60 * 1000)
+
+    const timer = window.setInterval(
+      loadData,
+      15 * 60 * 1000
+    )
 
     return () => {
       active = false
@@ -99,15 +111,17 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
     }
   }, [])
 
-  const formatTime = (date?: string, time?: string) => {
-    if (!date) return 'Time unavailable'
-    const raw = (time ?? '0000').padStart(4, '0')
-    return `${date} ${raw.slice(0, 2)}:${raw.slice(2, 4)} UTC`
-  }
-
   const markerFires = [...fires]
     .sort((a, b) => (b.frp ?? 0) - (a.frp ?? 0))
     .slice(0, 3000)
+
+  const formatTime = (date?: string, time?: string) => {
+    if (!date) return 'Time unavailable'
+
+    const raw = (time ?? '0000').padStart(4, '0')
+
+    return `${date} ${raw.slice(0, 2)}:${raw.slice(2, 4)} UTC`
+  }
 
   return (
     <>
@@ -132,6 +146,7 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
           <strong style={{ fontSize: 15 }}>
             🔥 GLOBAL WILDFIRE MONITORING
           </strong>
+
           <span style={{ color: '#9ca3af', fontSize: 11 }}>
             NASA FIRMS
           </span>
@@ -156,15 +171,33 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
                 gap: 8,
               }}
             >
-              <div style={{ background: '#1f2937', padding: 10, borderRadius: 8 }}>
-                <div style={{ color: '#9ca3af' }}>Detections reported</div>
+              <div
+                style={{
+                  background: '#1f2937',
+                  padding: 10,
+                  borderRadius: 8,
+                }}
+              >
+                <div style={{ color: '#9ca3af' }}>
+                  Detections reported
+                </div>
+
                 <strong style={{ fontSize: 21 }}>
                   {(status.totalDetections ?? fires.length).toLocaleString()}
                 </strong>
               </div>
 
-              <div style={{ background: '#1f2937', padding: 10, borderRadius: 8 }}>
-                <div style={{ color: '#9ca3af' }}>Records retained</div>
+              <div
+                style={{
+                  background: '#1f2937',
+                  padding: 10,
+                  borderRadius: 8,
+                }}
+              >
+                <div style={{ color: '#9ca3af' }}>
+                  Records retained
+                </div>
+
                 <strong style={{ fontSize: 21 }}>
                   {(status.retainedDetections ?? fires.length).toLocaleString()}
                 </strong>
@@ -181,34 +214,59 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
             >
               <strong>NASA FIRMS feed status</strong>
 
-              <p style={{ color: status.available ? '#86efac' : '#fca5a5' }}>
-                {status.available ? '● Data available' : '● Data unavailable'}
+              <p
+                style={{
+                  color: status.available ? '#86efac' : '#fca5a5',
+                }}
+              >
+                {status.available
+                  ? '● Data available'
+                  : '● Data unavailable'}
               </p>
 
-              {Object.entries(status.sensors ?? {}).map(([sensor, details]) => (
-                <div
-                  key={sensor}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    padding: '4px 0',
-                    borderTop: '1px solid #374151',
-                  }}
-                >
-                  <span>{SENSOR_NAMES[sensor] ?? sensor}</span>
-                  <span style={{ color: details.available ? '#86efac' : '#fca5a5' }}>
-                    {details.available ? `Available (${details.count ?? 0})` : 'Unavailable'}
-                  </span>
-                </div>
-              ))}
+              {Object.entries(status.sensors ?? {}).map(
+                ([sensor, details]) => (
+                  <div
+                    key={sensor}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '4px 0',
+                      borderTop: '1px solid #374151',
+                    }}
+                  >
+                    <span>{SENSOR_NAMES[sensor] ?? sensor}</span>
+
+                    <span
+                      style={{
+                        color: details.available
+                          ? '#86efac'
+                          : '#fca5a5',
+                      }}
+                    >
+                      {details.available
+                        ? `Available (${details.count ?? 0})`
+                        : 'Unavailable'}
+                    </span>
+                  </div>
+                )
+              )}
 
               {status.error && (
-                <p style={{ color: '#fca5a5' }}>{status.error}</p>
+                <p style={{ color: '#fca5a5' }}>
+                  {status.error}
+                </p>
               )}
             </div>
 
-            <div style={{ marginTop: 10, color: '#9ca3af', fontSize: 11 }}>
+            <div
+              style={{
+                marginTop: 10,
+                color: '#9ca3af',
+                fontSize: 11,
+              }}
+            >
               Last data collection:{' '}
               {status.lastChecked
                 ? new Date(status.lastChecked).toLocaleString()
@@ -217,15 +275,22 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
 
             {!status.available && (
               <p style={{ color: '#fbbf24' }}>
-                No usable data was collected in the latest update. Check the
-                GitHub Actions workflow and NASA FIRMS feed status.
+                No usable data was collected in the latest update.
+                Check GitHub Actions and NASA FIRMS feed status.
               </p>
             )}
 
-            <p style={{ color: '#9ca3af', fontSize: 11, lineHeight: 1.5 }}>
-              Up to 3,000 highest-FRP detections are displayed as globe markers.
-              A satellite thermal detection is not automatically a confirmed
-              wildfire. Satellite observations may be delayed.
+            <p
+              style={{
+                color: '#9ca3af',
+                fontSize: 11,
+                lineHeight: 1.5,
+              }}
+            >
+              Up to 3,000 highest-FRP detections are displayed as
+              globe markers. A satellite thermal detection is not
+              automatically a confirmed wildfire. Satellite
+              observations may be delayed.
             </p>
 
             <a
@@ -241,7 +306,9 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
               <strong>Latest detected hotspots</strong>
 
               {fires.length === 0 ? (
-                <p style={{ color: '#9ca3af' }}>No detections available.</p>
+                <p style={{ color: '#9ca3af' }}>
+                  No detections available.
+                </p>
               ) : (
                 fires.slice(0, 8).map((fire, index) => (
                   <div
@@ -252,14 +319,19 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
                     }}
                   >
                     <strong>
-                      {fire.satellite ?? 'Satellite'} · FRP {fire.frp ?? 'N/A'}
+                      {fire.satellite ?? 'Satellite'} · FRP{' '}
+                      {fire.frp ?? 'N/A'}
                     </strong>
+
                     <div style={{ color: '#9ca3af' }}>
-                      {fire.latitude.toFixed(3)}, {fire.longitude.toFixed(3)}
+                      {fire.latitude.toFixed(3)},{' '}
+                      {fire.longitude.toFixed(3)}
                     </div>
+
                     <div style={{ color: '#9ca3af' }}>
                       {formatTime(fire.acq_date, fire.acq_time)}
                     </div>
+
                     <div style={{ color: '#9ca3af' }}>
                       Confidence: {fire.confidence ?? 'N/A'} ·{' '}
                       {fire.daynight === 'D'
@@ -280,7 +352,10 @@ export default function WildfireMonitoring({ viewerRef }: Props) {
         <Entity
           key={`wildfire-${index}`}
           name={`NASA FIRMS thermal detection · FRP ${fire.frp ?? 'N/A'}`}
-          position={Cartesian3.fromDegrees(fire.longitude, fire.latitude)}
+          position={Cartesian3.fromDegrees(
+            fire.longitude,
+            fire.latitude
+          )}
           point={{
             pixelSize: 6,
             color: Color.ORANGERED,
