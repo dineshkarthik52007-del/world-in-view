@@ -290,6 +290,149 @@ jobs:
               for feature in features:
                   properties = feature.get("properties") or {}
                   geometry = feature.get("geometry") or {}
+                  coordinates = geometry.get("coordinates")
+
+                  if not isinstance(coordinates, list) or len(coordinates) < 2:
+                      continue
+
+                  try:
+                      longitude = float(coordinates[0])
+                      latitude = float(coordinates[1])
+
+                      if not (-180 <= longitude <= 180 and -90 <= latitude <= 90):
+                          continue
+
+                      event_id = str(
+                          properties.get("eventid")
+                          or properties.get("id")
+                          or feature.get("id")
+                          or ""
+                      )
+
+                      event_type = str(properties.get("eventtype") or "FL")
+
+                      output.append({
+                          "id": f"{event_type}-{event_id}",
+                          "name": str(properties.get("name") or properties.get("eventname") or properties.get("title") or "Flood event"),
+                          "country": str(properties.get("country") or properties.get("countryname") or "Not available"),
+                          "alert": str(properties.get("alertlevel") or properties.get("alert") or "Unspecified"),
+                          "date": str(properties.get("fromdate") or properties.get("todate") or properties.get("datetime") or properties.get("date") or ""),
+                          "latitude": latitude,
+                          "longitude": longitude,
+                          "url": str(properties.get("url") or properties.get("reportUrl") or f"https://www.gdacs.org/report.aspx?eventtype=FL&eventid={event_id}")
+                      })
+
+                  except (ValueError, TypeError):
+                      continue
+
+              return output
+
+          try:
+              print("Trying GDACS flood search API...")
+
+              try:
+                  data = download_json(search_url)
+                  features = data["features"]
+                  records = parse_features(features)
+                  status["feedUsed"] = "GDACS Search API"
+                  status["totalEvents"] = len(features)
+
+              except Exception as search_error:
+                  print(f"Search API failed: {search_error}")
+                  print("Trying dedicated GDACS flood GeoJSON feed...")
+
+                  data = download_json(fallback_url)
+                  features = data["features"]
+                  records = parse_features(features)
+                  status["feedUsed"] = "GDACS Flood GeoJSON"
+                  status["totalEvents"] = len(features)
+
+              status["available"] = True
+              status["retainedEvents"] = len(records)
+
+          except Exception as error:
+              status["error"] = str(error)
+              print(f"GDACS flood feed unavailable: {error}")
+
+          with open("public/flood/floods.json", "w") as file:
+              json.dump(records, file, separators=(",", ":"))
+
+          with open("public/flood/status.json", "w") as file:
+              json.dump(status, file, indent=2)
+
+          print("Flood data files created successfully.")
+          PY
+
+      - name: Download GDACS global drought events
+        run: |
+          mkdir -p public/natural-disaster
+
+          python - <<'PY'
+          import json
+          import urllib.request
+          import urllib.parse
+          from datetime import datetime, timedelta, timezone
+
+          now = datetime.now(timezone.utc)
+          start = now - timedelta(days=365)
+
+          params = {
+              "eventlist": "DR",
+              "fromdate": start.strftime("%Y-%m-%d"),
+              "todate": now.strftime("%Y-%m-%d"),
+              "alertlevel": "red;orange;green"
+          }
+
+          search_url = (
+              "https://www.gdacs.org/gdacsapi/api/Events/geteventlist/SEARCH?"
+              + urllib.parse.urlencode(params)
+          )
+
+          fallback_url = "https://www.gdacs.org/xml/gdacsDR.geojson"
+
+          records = []
+
+          status = {
+              "available": False,
+              "lastChecked": now.isoformat(),
+              "totalEvents": 0,
+              "retainedEvents": 0,
+              "source": "GDACS",
+              "feedUsed": None,
+              "error": None
+          }
+
+          def download_json(url):
+              request = urllib.request.Request(
+                  url,
+                  headers={
+                      "User-Agent": "WorldInView/1.0",
+                      "Accept": "application/geo+json, application/json"
+                  }
+              )
+
+              with urllib.request.urlopen(request, timeout=90) as response:
+                  content = response.read()
+
+              if not content.strip():
+                  raise ValueError("GDACS returned an empty response")
+
+              data = json.loads(content)
+
+              if not isinstance(data, dict):
+                  raise ValueError("Invalid GDACS response")
+
+              if not isinstance(data.get("features"), list):
+                  raise ValueError("GDACS GeoJSON features are missing")
+
+              return data
+
+          def parse_features(features):
+              output = []
+
+              for feature in features:
+                  properties = feature.get("properties") or {}
+                  geometry = feature.get("geometry") or {}
 
                   coordinates = geometry.get("coordinates")
 
@@ -300,10 +443,7 @@ jobs:
                       longitude = float(coordinates[0])
                       latitude = float(coordinates[1])
 
-                      if not (
-                          -180 <= longitude <= 180
-                          and -90 <= latitude <= 90
-                      ):
+                      if not (-180 <= longitude <= 180 and -90 <= latitude <= 90):
                           continue
 
                       event_id = str(
@@ -313,9 +453,7 @@ jobs:
                           or ""
                       )
 
-                      event_type = str(
-                          properties.get("eventtype") or "FL"
-                      )
+                      event_type = str(properties.get("eventtype") or "DR")
 
                       output.append({
                           "id": f"{event_type}-{event_id}",
@@ -323,7 +461,7 @@ jobs:
                               properties.get("name")
                               or properties.get("eventname")
                               or properties.get("title")
-                              or "Flood event"
+                              or "Drought event"
                           ),
                           "country": str(
                               properties.get("country")
@@ -349,7 +487,7 @@ jobs:
                               or properties.get("reportUrl")
                               or (
                                   "https://www.gdacs.org/report.aspx"
-                                  f"?eventtype=FL&eventid={event_id}"
+                                  f"?eventtype=DR&eventid={event_id}"
                               )
                           )
                       })
@@ -360,7 +498,7 @@ jobs:
               return output
 
           try:
-              print("Trying GDACS flood search API...")
+              print("Trying GDACS drought search API...")
 
               try:
                   data = download_json(search_url)
@@ -371,38 +509,35 @@ jobs:
                   status["feedUsed"] = "GDACS Search API"
                   status["totalEvents"] = len(features)
 
-                  print(f"Search API returned {len(features)} events")
-
               except Exception as search_error:
                   print(f"Search API failed: {search_error}")
-                  print("Trying dedicated GDACS flood GeoJSON feed...")
+                  print("Trying dedicated GDACS drought GeoJSON feed...")
 
                   data = download_json(fallback_url)
                   features = data["features"]
 
                   records = parse_features(features)
 
-                  status["feedUsed"] = "GDACS Flood GeoJSON"
+                  status["feedUsed"] = "GDACS Drought GeoJSON"
                   status["totalEvents"] = len(features)
-
-                  print(f"Flood feed returned {len(features)} events")
 
               status["available"] = True
               status["retainedEvents"] = len(records)
 
+              print(f"Drought events returned: {len(features)}")
               print(f"Events with valid coordinates: {len(records)}")
 
           except Exception as error:
               status["error"] = str(error)
-              print(f"GDACS flood feed unavailable: {error}")
+              print(f"GDACS drought feed unavailable: {error}")
 
-          with open("public/flood/floods.json", "w") as file:
+          with open("public/natural-disaster/events.json", "w") as file:
               json.dump(records, file, separators=(",", ":"))
 
-          with open("public/flood/status.json", "w") as file:
+          with open("public/natural-disaster/status.json", "w") as file:
               json.dump(status, file, indent=2)
 
-          print("Flood data files created successfully.")
+          print("Natural disaster data files created successfully.")
           PY
 
       - name: Setup Node.js
