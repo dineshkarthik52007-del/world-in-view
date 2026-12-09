@@ -237,13 +237,16 @@ jobs:
           params = {
               "eventlist": "FL",
               "fromdate": start.strftime("%Y-%m-%d"),
-              "todate": now.strftime("%Y-%m-%d")
+              "todate": now.strftime("%Y-%m-%d"),
+              "alertlevel": "red;orange;green"
           }
 
-          api_url = (
-              "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?"
+          search_url = (
+              "https://www.gdacs.org/gdacsapi/api/Events/geteventlist/SEARCH?"
               + urllib.parse.urlencode(params)
           )
+
+          fallback_url = "https://www.gdacs.org/xml/gdacsFL.geojson"
 
           records = []
           status = {
@@ -252,19 +255,20 @@ jobs:
               "totalEvents": 0,
               "retainedEvents": 0,
               "source": "GDACS",
+              "feedUsed": None,
               "error": None
           }
 
-          try:
+          def download_json(url):
               request = urllib.request.Request(
-                  api_url,
+                  url,
                   headers={
                       "User-Agent": "WorldInView/1.0",
                       "Accept": "application/geo+json, application/json"
                   }
               )
 
-              with urllib.request.urlopen(request, timeout=60) as response:
+              with urllib.request.urlopen(request, timeout=90) as response:
                   content = response.read()
 
               if not content.strip():
@@ -273,12 +277,15 @@ jobs:
               data = json.loads(content)
 
               if not isinstance(data, dict):
-                  raise ValueError("Unexpected GDACS response format")
+                  raise ValueError("Invalid GDACS response")
 
-              features = data.get("features", [])
+              if not isinstance(data.get("features"), list):
+                  raise ValueError("GDACS GeoJSON features are missing")
 
-              if not isinstance(features, list):
-                  raise ValueError("GDACS features field is invalid")
+              return data
+
+          def parse_features(features):
+              output = []
 
               for feature in features:
                   properties = feature.get("properties") or {}
@@ -286,11 +293,7 @@ jobs:
 
                   coordinates = geometry.get("coordinates")
 
-                  if (
-                      geometry.get("type") != "Point"
-                      or not isinstance(coordinates, list)
-                      or len(coordinates) < 2
-                  ):
+                  if not isinstance(coordinates, list) or len(coordinates) < 2:
                       continue
 
                   try:
@@ -306,34 +309,44 @@ jobs:
                       event_id = str(
                           properties.get("eventid")
                           or properties.get("id")
+                          or feature.get("id")
                           or ""
                       )
 
-                      records.append({
-                          "id": event_id,
+                      event_type = str(
+                          properties.get("eventtype") or "FL"
+                      )
+
+                      output.append({
+                          "id": f"{event_type}-{event_id}",
                           "name": str(
                               properties.get("name")
                               or properties.get("eventname")
+                              or properties.get("title")
                               or "Flood event"
                           ),
                           "country": str(
                               properties.get("country")
+                              or properties.get("countryname")
                               or "Not available"
                           ),
                           "alert": str(
                               properties.get("alertlevel")
+                              or properties.get("alert")
                               or "Unspecified"
                           ),
                           "date": str(
                               properties.get("fromdate")
                               or properties.get("todate")
                               or properties.get("datetime")
+                              or properties.get("date")
                               or ""
                           ),
                           "latitude": latitude,
                           "longitude": longitude,
                           "url": str(
                               properties.get("url")
+                              or properties.get("reportUrl")
                               or (
                                   "https://www.gdacs.org/report.aspx"
                                   f"?eventtype=FL&eventid={event_id}"
@@ -344,11 +357,39 @@ jobs:
                   except (ValueError, TypeError):
                       continue
 
+              return output
+
+          try:
+              print("Trying GDACS flood search API...")
+
+              try:
+                  data = download_json(search_url)
+                  features = data["features"]
+
+                  records = parse_features(features)
+
+                  status["feedUsed"] = "GDACS Search API"
+                  status["totalEvents"] = len(features)
+
+                  print(f"Search API returned {len(features)} events")
+
+              except Exception as search_error:
+                  print(f"Search API failed: {search_error}")
+                  print("Trying dedicated GDACS flood GeoJSON feed...")
+
+                  data = download_json(fallback_url)
+                  features = data["features"]
+
+                  records = parse_features(features)
+
+                  status["feedUsed"] = "GDACS Flood GeoJSON"
+                  status["totalEvents"] = len(features)
+
+                  print(f"Flood feed returned {len(features)} events")
+
               status["available"] = True
-              status["totalEvents"] = len(features)
               status["retainedEvents"] = len(records)
 
-              print(f"GDACS flood events received: {len(features)}")
               print(f"Events with valid coordinates: {len(records)}")
 
           except Exception as error:
@@ -361,7 +402,7 @@ jobs:
           with open("public/flood/status.json", "w") as file:
               json.dump(status, file, indent=2)
 
-          print("Flood data files created.")
+          print("Flood data files created successfully.")
           PY
 
       - name: Setup Node.js
