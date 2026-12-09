@@ -2216,7 +2216,7 @@ function App() {
               </div>
             </section>
             <CycloneMonitoring viewerRef={viewerRef} />
-            <WildfireMonitoring viewerRef={viewerRef} />
+            <WildfireMonitoring >
           </aside>
         </>
       )}
