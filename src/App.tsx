@@ -1,3 +1,4 @@
+import FloodMonitoring from './FloodMonitoring'
 import WildfireMonitoring from './WildfireMonitoring'
 import TsunamiMonitoring from './TsunamiMonitoring'
 import CycloneMonitoring from './CycloneMonitoring'
@@ -1570,6 +1571,11 @@ function App() {
   <span style={styles.categoryReady}>Panel available</span>
 </div>
 <WildfireMonitoring />
+            <div style={styles.remainingCategory}>
+  <span>🌊 Flood Monitoring</span>
+  <span style={styles.categoryReady}>Panel available</span>
+</div>
+<FloodMonitoring />
 
             <div style={styles.remainingCategory}>
               <span>🔥 Wildfire Monitoring</span>
