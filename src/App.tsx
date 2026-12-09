@@ -1559,11 +1559,17 @@ function App() {
               </div>
             </div>
 
-            <div style={styles.remainingCategory}>
-              <span>🌊 Tsunami Monitoring</span>
-              <span style={styles.categoryReady}>Panel available</span>
-            </div>
-            <TsunamiMonitoring viewerRef={viewerRef} />
+          <div style={styles.remainingCategory}>
+  <span>🌊 Tsunami Monitoring</span>
+  <span style={styles.categoryReady}>Panel available</span>
+</div>
+<TsunamiMonitoring viewerRef={viewerRef} />
+
+<div style={styles.remainingCategory}>
+  <span>🔥 Wildfire Monitoring</span>
+  <span style={styles.categoryReady}>Panel available</span>
+</div>
+<WildfireMonitoring />
 
             <div style={styles.remainingCategory}>
               <span>🔥 Wildfire Monitoring</span>
