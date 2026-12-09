@@ -179,7 +179,6 @@ jobs:
 
           total = len(records)
 
-          # Keep the strongest 25,000 detections.
           records.sort(
               key=lambda item: item["frp"],
               reverse=True
@@ -187,7 +186,6 @@ jobs:
 
           retained = records[:25000]
 
-          # Sort retained records by observation time.
           retained.sort(
               key=lambda item: (
                   item["acq_date"],
@@ -198,8 +196,6 @@ jobs:
 
           last_checked = datetime.now(timezone.utc).isoformat()
 
-          # IMPORTANT: Save a direct JSON array.
-          # WildfireMonitoring.tsx expects an array.
           with open("public/wildfire/fires.json", "w") as file:
               json.dump(retained, file, separators=(",", ":"))
 
@@ -223,6 +219,149 @@ jobs:
           print(f"Total detections: {total}")
           print(f"Retained detections: {len(retained)}")
           print("Wildfire data files created successfully.")
+          PY
+
+      - name: Download GDACS global flood events
+        run: |
+          mkdir -p public/flood
+
+          python - <<'PY'
+          import json
+          import urllib.request
+          import urllib.parse
+          from datetime import datetime, timedelta, timezone
+
+          now = datetime.now(timezone.utc)
+          start = now - timedelta(days=30)
+
+          params = {
+              "eventlist": "FL",
+              "fromdate": start.strftime("%Y-%m-%d"),
+              "todate": now.strftime("%Y-%m-%d")
+          }
+
+          api_url = (
+              "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?"
+              + urllib.parse.urlencode(params)
+          )
+
+          records = []
+          status = {
+              "available": False,
+              "lastChecked": now.isoformat(),
+              "totalEvents": 0,
+              "retainedEvents": 0,
+              "source": "GDACS",
+              "error": None
+          }
+
+          try:
+              request = urllib.request.Request(
+                  api_url,
+                  headers={
+                      "User-Agent": "WorldInView/1.0",
+                      "Accept": "application/geo+json, application/json"
+                  }
+              )
+
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  content = response.read()
+
+              if not content.strip():
+                  raise ValueError("GDACS returned an empty response")
+
+              data = json.loads(content)
+
+              if not isinstance(data, dict):
+                  raise ValueError("Unexpected GDACS response format")
+
+              features = data.get("features", [])
+
+              if not isinstance(features, list):
+                  raise ValueError("GDACS features field is invalid")
+
+              for feature in features:
+                  properties = feature.get("properties") or {}
+                  geometry = feature.get("geometry") or {}
+
+                  coordinates = geometry.get("coordinates")
+
+                  if (
+                      geometry.get("type") != "Point"
+                      or not isinstance(coordinates, list)
+                      or len(coordinates) < 2
+                  ):
+                      continue
+
+                  try:
+                      longitude = float(coordinates[0])
+                      latitude = float(coordinates[1])
+
+                      if not (
+                          -180 <= longitude <= 180
+                          and -90 <= latitude <= 90
+                      ):
+                          continue
+
+                      event_id = str(
+                          properties.get("eventid")
+                          or properties.get("id")
+                          or ""
+                      )
+
+                      records.append({
+                          "id": event_id,
+                          "name": str(
+                              properties.get("name")
+                              or properties.get("eventname")
+                              or "Flood event"
+                          ),
+                          "country": str(
+                              properties.get("country")
+                              or "Not available"
+                          ),
+                          "alert": str(
+                              properties.get("alertlevel")
+                              or "Unspecified"
+                          ),
+                          "date": str(
+                              properties.get("fromdate")
+                              or properties.get("todate")
+                              or properties.get("datetime")
+                              or ""
+                          ),
+                          "latitude": latitude,
+                          "longitude": longitude,
+                          "url": str(
+                              properties.get("url")
+                              or (
+                                  "https://www.gdacs.org/report.aspx"
+                                  f"?eventtype=FL&eventid={event_id}"
+                              )
+                          )
+                      })
+
+                  except (ValueError, TypeError):
+                      continue
+
+              status["available"] = True
+              status["totalEvents"] = len(features)
+              status["retainedEvents"] = len(records)
+
+              print(f"GDACS flood events received: {len(features)}")
+              print(f"Events with valid coordinates: {len(records)}")
+
+          except Exception as error:
+              status["error"] = str(error)
+              print(f"GDACS flood feed unavailable: {error}")
+
+          with open("public/flood/floods.json", "w") as file:
+              json.dump(records, file, separators=(",", ":"))
+
+          with open("public/flood/status.json", "w") as file:
+              json.dump(status, file, indent=2)
+
+          print("Flood data files created.")
           PY
 
       - name: Setup Node.js
