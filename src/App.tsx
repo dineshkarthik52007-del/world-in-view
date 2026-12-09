@@ -1,3 +1,4 @@
+import SpaceSatelliteMonitoring from './SpaceSatelliteMonitoring'
 import NaturalDisasterMonitoring from './NaturalDisasterMonitoring'
 import FloodMonitoring from './FloodMonitoring'
 import WildfireMonitoring from './WildfireMonitoring'
@@ -1583,6 +1584,12 @@ function App() {
   <span style={styles.categoryReady}>Panel available</span>
 </div>
 <NaturalDisasterMonitoring showMarkers={true} />
+            <div style={styles.remainingCategory}>
+  <span>🚀 Space & Satellite Monitoring</span>
+  <span style={styles.categoryReady}>Panel available</span>
+</div>
+
+<SpaceSatelliteMonitoring showMarkers={true} />
 
             <div style={styles.remainingCategory}>
               <span>🔥 Wildfire Monitoring</span>
