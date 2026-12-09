@@ -1180,6 +1180,7 @@ function App() {
     lastRequestTime.current = Date.now()
 
     try {
+      if (!query.trim()) return
       const params = new URLSearchParams({
         q: query,
         limit: '8',
