@@ -226,6 +226,7 @@ jobs:
           mkdir -p public/flood
 
           python - <<'PY'
+          import ast
           import json
           import urllib.request
           import urllib.parse
@@ -284,6 +285,41 @@ jobs:
 
               return data
 
+          def get_report_url(properties, event_type, event_id):
+              value = properties.get("url") or properties.get("reportUrl")
+
+              if isinstance(value, dict):
+                  report = value.get("report")
+                  if isinstance(report, str) and report.startswith("https://"):
+                      return report
+
+              if isinstance(value, str):
+                  value = value.strip()
+
+                  if value.startswith("https://"):
+                      return value
+
+                  try:
+                      parsed = ast.literal_eval(value)
+
+                      if isinstance(parsed, dict):
+                          report = parsed.get("report")
+                          if isinstance(report, str) and report.startswith("https://"):
+                              return report
+                  except (ValueError, SyntaxError):
+                      pass
+
+              episode_id = (
+                  properties.get("episodeid")
+                  or properties.get("episodeId")
+                  or 1
+              )
+
+              return (
+                  "https://www.gdacs.org/report.aspx"
+                  f"?eventid={event_id}&episodeid={episode_id}&eventtype={event_type}"
+              )
+
           def parse_features(features):
               output = []
 
@@ -319,7 +355,7 @@ jobs:
                           "date": str(properties.get("fromdate") or properties.get("todate") or properties.get("datetime") or properties.get("date") or ""),
                           "latitude": latitude,
                           "longitude": longitude,
-                          "url": str(properties.get("url") or properties.get("reportUrl") or f"https://www.gdacs.org/report.aspx?eventtype=FL&eventid={event_id}")
+                          "url": get_report_url(properties, event_type, event_id)
                       })
 
                   except (ValueError, TypeError):
@@ -368,6 +404,7 @@ jobs:
           mkdir -p public/natural-disaster
 
           python - <<'PY'
+          import ast
           import json
           import urllib.request
           import urllib.parse
@@ -427,6 +464,41 @@ jobs:
 
               return data
 
+          def get_report_url(properties, event_type, event_id):
+              value = properties.get("url") or properties.get("reportUrl")
+
+              if isinstance(value, dict):
+                  report = value.get("report")
+                  if isinstance(report, str) and report.startswith("https://"):
+                      return report
+
+              if isinstance(value, str):
+                  value = value.strip()
+
+                  if value.startswith("https://"):
+                      return value
+
+                  try:
+                      parsed = ast.literal_eval(value)
+
+                      if isinstance(parsed, dict):
+                          report = parsed.get("report")
+                          if isinstance(report, str) and report.startswith("https://"):
+                              return report
+                  except (ValueError, SyntaxError):
+                      pass
+
+              episode_id = (
+                  properties.get("episodeid")
+                  or properties.get("episodeId")
+                  or 1
+              )
+
+              return (
+                  "https://www.gdacs.org/report.aspx"
+                  f"?eventid={event_id}&episodeid={episode_id}&eventtype={event_type}"
+              )
+
           def parse_features(features):
               output = []
 
@@ -443,7 +515,7 @@ jobs:
                       longitude = float(coordinates[0])
                       latitude = float(coordinates[1])
 
-                      if not (-180 <= longitude <= 180 and -90 <= latitude <= 90):
+                      if not (-180 <= latitude <= 90 and -180 <= longitude <= 180):
                           continue
 
                       event_id = str(
@@ -482,14 +554,7 @@ jobs:
                           ),
                           "latitude": latitude,
                           "longitude": longitude,
-                          "url": str(
-                              properties.get("url")
-                              or properties.get("reportUrl")
-                              or (
-                                  "https://www.gdacs.org/report.aspx"
-                                  f"?eventtype=DR&eventid={event_id}"
-                              )
-                          )
+                          "url": get_report_url(properties, event_type, event_id)
                       })
 
                   except (ValueError, TypeError):
