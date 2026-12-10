@@ -438,7 +438,7 @@ function parseVolcanicActivity(xml: string): ActivityFeed {
     const link =
       item.querySelector('guid')?.textContent?.trim() ||
       item.querySelector('link')?.textContent?.trim() ||
-      'https://volcano.si.edu/reports_weekly.cfm'
+      'https://volcano.si.edu/'
 
     const id = link.includes('#') ? link.split('#').pop()! : link
 
