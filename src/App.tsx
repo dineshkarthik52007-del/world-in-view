@@ -1027,6 +1027,14 @@ function App() {
     setResults([])
     setMessage(`Moving to ${location.name}...`)
 
+    // On mobile, return to the category menu after choosing a search result.
+    // Keep desktop dashboard behaviour unchanged.
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      setDashboardOpen(false)
+      setMobileCategory('')
+      setMobileMenuOpen(true)
+    }
+
     if (location.extent) {
       const [west, south, east, north] = location.extent
       viewer.camera.flyTo({
