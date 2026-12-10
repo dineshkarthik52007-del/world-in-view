@@ -1376,7 +1376,7 @@ function App() {
               <p><b>Occurrence:</b> ${escapeHtml(new Date(earthquake.time).toUTCString())}</p>
               <p><b>USGS alert:</b> ${escapeHtml(earthquake.alert || 'Not assigned')}</p>
               <p><b>Tsunami flag:</b> ${earthquake.tsunami ? 'Yes' : 'No'}</p>
-            <p><a href="https://earthquake.usgs.gov/earthquakes/feed/" target="_blank" rel="noopener noreferrer">View Official USGS Real-Time Feeds</a></p>
+            <p><a href="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson" target="_blank" rel="noopener noreferrer">View Official USGS Live Earthquake Data</a></p>
             `}
             position={Cartesian3.fromDegrees(
               earthquake.longitude,
