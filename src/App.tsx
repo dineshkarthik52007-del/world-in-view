@@ -1014,6 +1014,20 @@ function App() {
   }, [])
 
   const flyToLocation = (location: LocationResult) => {
+    setSearch(location.name)
+    setSelected(location.name)
+    setSelectedLocation(location)
+    setResults([])
+
+    // Close the mobile monitoring panel as soon as a search result is chosen.
+    // This must happen before checking the Cesium viewer, so the panel still
+    // closes even while the globe is initializing.
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      setDashboardOpen(false)
+      setMobileCategory('')
+      setMobileMenuOpen(true)
+    }
+
     const viewer = viewerRef.current?.cesiumElement
 
     if (!viewer) {
@@ -1021,19 +1035,7 @@ function App() {
       return
     }
 
-    setSearch(location.name)
-    setSelected(location.name)
-    setSelectedLocation(location)
-    setResults([])
     setMessage(`Moving to ${location.name}...`)
-
-    // On mobile, return to the category menu after choosing a search result.
-    // Keep desktop dashboard behaviour unchanged.
-    if (window.matchMedia('(max-width: 760px)').matches) {
-      setDashboardOpen(false)
-      setMobileCategory('')
-      setMobileMenuOpen(true)
-    }
 
     if (location.extent) {
       const [west, south, east, north] = location.extent
