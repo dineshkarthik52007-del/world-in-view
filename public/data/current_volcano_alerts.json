@@ -33,12 +33,12 @@
         "volcano_name": "Ahyi Seamount",
         "vnum": "284141",
         "notice_type_cd": "WU",
-        "notice_identifier": "DOI-USGS-NMI-2026-12-11T00:20:37+00:00",
-        "sent_utc": "2026-12-11 00:21:27",
-        "sent_unixtime": 1796948487,
+        "notice_identifier": "DOI-USGS-NMI-2026-12-17T23:56:05+00:00",
+        "sent_utc": "2026-12-18 00:31:13",
+        "sent_unixtime": 1797553873,
         "color_code": "YELLOW",
         "alert_level": "ADVISORY",
-        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-NMI-2026-12-11T00:20:37+00:00",
-        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-NMI-2026-12-11T00:20:37+00:00"
+        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-NMI-2026-12-17T23:56:05+00:00",
+        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-NMI-2026-12-17T23:56:05+00:00"
     }
 ]
