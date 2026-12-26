@@ -19,13 +19,13 @@
         "volcano_name": "Kilauea",
         "vnum": "332010",
         "notice_type_cd": "DU",
-        "notice_identifier": "DOI-USGS-HVO-2026-12-25T18:47:37+00:00",
-        "sent_utc": "2026-12-25 19:05:13",
-        "sent_unixtime": 1798225513,
+        "notice_identifier": "DOI-USGS-HVO-2026-12-26T18:45:15+00:00",
+        "sent_utc": "2026-12-26 19:09:29",
+        "sent_unixtime": 1798312169,
         "color_code": "YELLOW",
         "alert_level": "ADVISORY",
-        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-HVO-2026-12-25T18:47:37+00:00",
-        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-HVO-2026-12-25T18:47:37+00:00"
+        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-HVO-2026-12-26T18:45:15+00:00",
+        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-HVO-2026-12-26T18:45:15+00:00"
     },
     {
         "obs_fullname": "Northern Mariana Islands",
