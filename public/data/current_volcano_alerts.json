@@ -19,13 +19,13 @@
         "volcano_name": "Kilauea",
         "vnum": "332010",
         "notice_type_cd": "DU",
-        "notice_identifier": "DOI-USGS-HVO-2026-12-30T17:09:30+00:00",
-        "sent_utc": "2026-12-30 18:25:05",
-        "sent_unixtime": 1798655105,
+        "notice_identifier": "DOI-USGS-HVO-2026-12-31T17:16:35+00:00",
+        "sent_utc": "2026-12-31 17:57:44",
+        "sent_unixtime": 1798739864,
         "color_code": "YELLOW",
         "alert_level": "ADVISORY",
-        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-HVO-2026-12-30T17:09:30+00:00",
-        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-HVO-2026-12-30T17:09:30+00:00"
+        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-HVO-2026-12-31T17:16:35+00:00",
+        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-HVO-2026-12-31T17:16:35+00:00"
     },
     {
         "obs_fullname": "Northern Mariana Islands",
@@ -33,12 +33,12 @@
         "volcano_name": "Ahyi Seamount",
         "vnum": "284141",
         "notice_type_cd": "WU",
-        "notice_identifier": "DOI-USGS-NMI-2026-12-24T20:51:02+00:00",
-        "sent_utc": "2026-12-24 20:55:58",
-        "sent_unixtime": 1798145758,
+        "notice_identifier": "DOI-USGS-NMI-2026-12-31T19:37:14+00:00",
+        "sent_utc": "2026-12-31 19:38:34",
+        "sent_unixtime": 1798745914,
         "color_code": "YELLOW",
         "alert_level": "ADVISORY",
-        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-NMI-2026-12-24T20:51:02+00:00",
-        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-NMI-2026-12-24T20:51:02+00:00"
+        "notice_url": "https:\/\/volcanoes.usgs.gov\/hans-public\/notice\/DOI-USGS-NMI-2026-12-31T19:37:14+00:00",
+        "notice_data": "https:\/\/volcanoes.usgs.gov\/hans-public\/api\/notice\/getNotice\/DOI-USGS-NMI-2026-12-31T19:37:14+00:00"
     }
 ]
